@@ -74,6 +74,7 @@ class ManualClock:
         self._now_ms = start_ms
         self._seq = 0
         self._waiters: list[tuple[int, int, asyncio.Future[None]]] = []
+        self._advance_lock = asyncio.Lock()
 
     def now_ms(self) -> int:
         return self._now_ms
@@ -98,10 +99,15 @@ class ManualClock:
         """Advance clock by `delta_ms` milliseconds, waking due sleepers in order."""
         if delta_ms < 0:
             raise ValueError("delta_ms must be non-negative")
-        return await self.advance_to(self._now_ms + delta_ms)
+        async with self._advance_lock:
+            return await self._advance_to_locked(self._now_ms + delta_ms)
 
     async def advance_to(self, target_ms: int) -> int:
         """Advance clock to `target_ms`, stepping through intermediate waiter deadlines."""
+        async with self._advance_lock:
+            return await self._advance_to_locked(target_ms)
+
+    async def _advance_to_locked(self, target_ms: int) -> int:
         if target_ms < self._now_ms:
             raise ValueError(f"cannot move clock backward: {target_ms} < {self._now_ms}")
 
@@ -109,11 +115,30 @@ class ManualClock:
             due_ms, _, fut = heapq.heappop(self._waiters)
             if fut.cancelled() or fut.done():
                 continue
-            self._now_ms = due_ms
+            if due_ms > self._now_ms:
+                self._now_ms = due_ms
             fut.set_result(None)
             # Yield control so woken coroutines can run and schedule follow-up work.
             await asyncio.sleep(0)
 
-        self._now_ms = target_ms
+        if target_ms > self._now_ms:
+            self._now_ms = target_ms
         await asyncio.sleep(0)
         return self._now_ms
+
+    def next_waiter_ms(self) -> int | None:
+        """Peek at the earliest active (non-cancelled, non-done) waiter deadline in ms."""
+        while self._waiters and (self._waiters[0][2].cancelled() or self._waiters[0][2].done()):
+            heapq.heappop(self._waiters)
+        if not self._waiters:
+            return None
+        return self._waiters[0][0]
+
+    async def step_next(self) -> int | None:
+        """Advance directly to the next due waiter deadline, or return None if idle."""
+        async with self._advance_lock:
+            due_ms = self.next_waiter_ms()
+            if due_ms is None:
+                await asyncio.sleep(0)
+                return None
+            return await self._advance_to_locked(due_ms)

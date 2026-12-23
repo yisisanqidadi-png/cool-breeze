@@ -1,0 +1,71 @@
+# Cool Breeze — Deterministic Replay Simulation Configuration
+# Designed for reproducible sub-second CI/benchmark runs without requiring GPU hardware.
+
+mode: replay
+
+# Discrete-event manual clock for zero-flakiness sub-second deterministic replay
+# (Switch to kind: scaled with speedup: 40.0 for wall-clock paced streaming demos)
+clock:
+  kind: manual
+  start_ms: 0
+  speedup: 40.0                # Used when clock.kind == scaled
+
+# Replay input dataset
+replay:
+  dataset: "datasets/mini_burst_preemption.jsonl"
+  respect_timestamps: true
+
+# L0: Deterministic CPU preprocessing & adaptive window coalescing (matches L0Config)
+l0:
+  window_idle_ms: 12000
+  window_max_ms: 30000
+  window_max_events: 20
+  dedup_ttl_ms: 60000
+  calendar_urgent_lead_ms: 900000
+  vip_senders: []
+  urgent_keywords:
+    - "@我"
+    - "紧急"
+    - "告警"
+    - "宕机"
+    - "线上故障"
+    - "生产故障"
+    - "P0"
+    - "CI失败"
+    - "build failed"
+    - "outage"
+    - "urgent"
+    - "ASAP"
+    - "deadline"
+
+# [Planned for Sprint 1] L1: Heuristic/lightweight semantic filter
+l1:
+  enabled: false               # Planned for Sprint 1
+  device: cpu_or_npu
+  drop_threshold: 0.25
+  promote_threshold: 0.65
+
+# Low-concurrency preemptive scheduler (matches SchedulerConfig)
+scheduler:
+  max_concurrency: 1
+  enable_preemption: true
+  max_preemptions_before_promote: 2
+  coalesce_high_watermark: 6
+  token_budget_per_minute: 6000
+  degrade_budget_ratio: 0.2
+  enable_backpressure: true
+
+# Deterministic rate-limited streaming simulator (matches ThrottledSimProvider & ReplayConfig)
+provider:
+  kind: sim
+  name: "sim-arc130t-qwen3-4b"
+  ttft_ms: 280.0
+  prefill_tokens_per_sec: 350.0
+  decode_tokens_per_sec: 26.0
+  bg_output_tokens: 64
+  fg_output_tokens: 48
+
+# Evaluation baselines (Sprint 0 comparison modes)
+eval:
+  baselines: ["B0_naive", "B2_no_preemption", "B3_v01_preemptive"]
+  collect_slot_telemetry: true

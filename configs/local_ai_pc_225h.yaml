@@ -1,0 +1,83 @@
+# Cool Breeze — Local AI PC Hardware Configuration
+# Target Profile: Intel Core Ultra 5 225H (14C/14T) + 32GB LPDDR5-8000
+#                 + Intel Arc 130T 16GB iGPU (Vulkan/Ollama) + Intel AI Boost NPU
+# Mode: Live / Local Hardware Execution (Zero-Contention Heterogeneous Design)
+
+mode: live
+
+# Wall-clock millisecond domain for real-time execution
+clock:
+  kind: real
+  speedup: 1.0
+
+# L0: Pure CPU deterministic preprocessing & window coalescing (Sprint 0 active; matches L0Config)
+l0:
+  window_idle_ms: 12000
+  window_max_ms: 30000
+  window_max_events: 20
+  dedup_ttl_ms: 60000
+  calendar_urgent_lead_ms: 900000  # 15 minutes
+  vip_senders:
+    - "boss@company.local"
+    - "oncall-bot"
+  urgent_keywords:
+    - "@我"
+    - "紧急"
+    - "告警"
+    - "宕机"
+    - "线上故障"
+    - "生产故障"
+    - "P0"
+    - "CI失败"
+    - "build failed"
+    - "outage"
+    - "urgent"
+    - "ASAP"
+    - "deadline"
+
+# Low-concurrency preemptive scheduler (Sprint 0 active; matches SchedulerConfig)
+scheduler:
+  max_concurrency: 1           # Strict single-slot execution on Arc 130T iGPU
+  enable_preemption: true      # Cancel in-flight P2/P3 stream immediately for P0/P1
+  max_preemptions_before_promote: 2
+  coalesce_high_watermark: 6
+  token_budget_per_minute: 6000
+  degrade_budget_ratio: 0.2
+  enable_backpressure: true
+
+# OpenAI-compatible local inference endpoint (Sprint 0 active; matches OpenAICompatConfig)
+provider:
+  kind: openai_compat
+  base_url: "http://127.0.0.1:11434/v1"
+  model: "qwen3:4b"
+  api_key: "ollama"
+  timeout_sec: 30.0
+  stream_include_usage: true
+
+# [Sprint 1 Planned] L1: Lightweight semantic scorer isolated from the iGPU slot
+l1:
+  enabled: false               # Set true in Sprint 1 once L1 ONNX/NPU scorer lands
+  device: cpu_or_npu           # Intel AI Boost NPU / CPU ONNX, zero iGPU contention
+  embedding_model: "bge-small-zh-v1.5-onnx"
+  drop_threshold: 0.25         # < 0.25 -> silent_log without hitting L2
+  promote_threshold: 0.65      # >= 0.65 -> P2_NORMAL; [0.25, 0.65) -> P3_DIGEST
+
+# [Sprint 1 Planned] L2: Deep cross-source reasoning defaults on Arc 130T iGPU
+l2:
+  model: "qwen3:4b"
+  max_tokens: 256
+  temperature: 0.2
+  system_prompt_budget_tokens: 512
+
+# [Sprint 1 Planned] SQLite dual-layer working & preference memory
+memory:
+  db_path: "data/breeze_memory.db"
+  wal_mode: true
+  working_window_ms: 1800000   # 30 minutes cross-source context retention
+  alert_cooldown_ms: 300000    # 5 minutes anti-spam cooldown per topic fingerprint
+
+# [Sprint 1 Planned] Focus etiquette defaults
+focus:
+  initial_state: "idle"
+  defer_urgencies_during_focus: [3, 4]
+  always_interrupt_urgency: 5
