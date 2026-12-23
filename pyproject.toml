@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cool-breeze"
+version = "0.1.0"
+description = "Event-driven Personal Agent framework for high-frequency asynchronous signals under low-concurrency local LLMs (ModelScope AIHT2027 Track 5.1)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Cool Breeze Contributors" },
+]
+keywords = ["personal-agent", "event-driven", "local-llm", "asyncio", "preemptive-scheduling", "modelscope", "aiht2027"]
+dependencies = [
+    "pydantic>=2.7.0",
+    "httpx>=0.27.0",
+    "pyyaml>=6.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+live = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "watchdog>=5.0.0",
+]
+
+[project.scripts]
+cool-breeze-demo = "cool_breeze.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cool_breeze"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-ra -q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["E501"]
