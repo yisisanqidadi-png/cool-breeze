@@ -45,14 +45,17 @@ scheduler:
   degrade_budget_ratio: 0.2
   enable_backpressure: true
 
-# OpenAI-compatible local inference endpoint (Sprint 0 active; matches OpenAICompatConfig)
+# OpenAI-compatible local inference endpoint (Sprint 0 verified on llama.cpp Vulkan b13664)
+# Measured steady-state on Intel Arc 130T 16GB (-ngl 99 -fa on -np 1, GGML_VK_DISABLE_COOPMAT=1):
+#   Warm Avg TTFT = 378.3 ms | Warm Avg Decode = 21.58 tok/s | P0 Queue Wait = 3.0 ms (vs 10,498 ms no-preempt)
 provider:
   kind: openai_compat
-  base_url: "http://127.0.0.1:11434/v1"
-  model: "qwen3:4b"
-  api_key: "ollama"
-  timeout_sec: 30.0
+  base_url: "http://127.0.0.1:8080/v1"   # Switch to http://127.0.0.1:11434/v1 if using Ollama
+  model: "Qwen3-4B-Instruct-2507-Q4_K_M"
+  api_key: "local-no-key"
+  timeout_sec: 120.0
   stream_include_usage: true
+  trust_env: false                       # Bypass Windows system proxy / NO_PROXY=[::1] for loopback
 
 # [Sprint 1 Planned] L1: Lightweight semantic scorer isolated from the iGPU slot
 l1:

@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 import httpx
 
@@ -21,6 +22,15 @@ class OpenAICompatConfig:
     timeout_sec: float = 60.0
     extra_headers: dict[str, str] = field(default_factory=dict, repr=False)
     stream_include_usage: bool = True
+    trust_env: bool | None = None
+
+
+def _resolve_trust_env(config: OpenAICompatConfig) -> bool:
+    """Bypass ambient system proxies for loopback servers (avoids Windows NO_PROXY=[::1] errors)."""
+    if config.trust_env is not None:
+        return config.trust_env
+    host = (urlparse(config.base_url).hostname or "").strip().lower()
+    return host not in {"127.0.0.1", "localhost", "::1"}
 
 
 class ProviderHTTPError(RuntimeError):
@@ -78,7 +88,11 @@ class OpenAICompatProvider:
         self._config = config
         self._clock = clock if clock is not None else RealClock()
         self._owns_client = client is None
-        self._client = client if client is not None else httpx.AsyncClient()
+        self._client = (
+            client
+            if client is not None
+            else httpx.AsyncClient(trust_env=_resolve_trust_env(config))
+        )
 
         self.started_requests = 0
         self.completed_requests = 0

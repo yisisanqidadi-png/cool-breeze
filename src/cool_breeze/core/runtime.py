@@ -33,7 +33,9 @@ from cool_breeze.scheduler.preemptive_pool import PreemptivePool, SchedulerConfi
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are Cool Breeze, a calm local-first Personal Agent. "
-    "Analyze the event episode concisely and output a JSON reminder decision."
+    "Analyze the event episode concisely and reply ONLY with a valid compact JSON object "
+    'having keys: "action" ("interrupt"|"defer_digest"|"silent_log"), '
+    '"urgency" (integer 1-5), "title" (string), "summary" (string), "reasoning" (string).'
 )
 FOREGROUND_SYSTEM_PROMPT = (
     "You are Cool Breeze, a fast local Personal Agent responding to an interactive user query."
@@ -214,7 +216,7 @@ def build_llm_request_for_episode(
             f"| channel={episode.channel_id} | raw_count={episode.raw_count}]\n"
             f"{episode.merged_text}"
         )
-        max_tokens = max(128, bg_output_tokens)
+        max_tokens = max(256, bg_output_tokens)
         sim_tokens = bg_output_tokens
 
     return LLMRequest(

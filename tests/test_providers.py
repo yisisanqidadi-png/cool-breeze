@@ -374,3 +374,12 @@ async def test_http_closes_internally_created_client():
         provider = OpenAICompatProvider(OpenAICompatConfig())
         await provider.aclose()
     assert client.is_closed
+
+
+async def test_loopback_bypasses_ambient_windows_ipv6_no_proxy(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,[::1]")
+    provider = OpenAICompatProvider(OpenAICompatConfig(base_url="http://127.0.0.1:8080/v1"))
+    try:
+        assert provider.name == "openai-compat:qwen3:4b"
+    finally:
+        await provider.aclose()
