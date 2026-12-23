@@ -100,8 +100,34 @@ Cool Breeze 针对主流消费级 AI PC 的**端侧异构零争抢**协同而设
 | :--- | :--- | :--- | :--- |
 | **CPU** | **Intel Core Ultra 5 225H**（14 核 14 线程，L3 18MB） | 运行 `asyncio` 事件总线、**L0 毫秒级预处理与滑窗聚合（0 Token）**、抢占调度器及 SQLite FTS5 记忆检索（Sprint 1） | [configs/local_ai_pc_225h.yaml](configs/local_ai_pc_225h.yaml) |
 | **系统内存** | **32 GB LPDDR5-8000**（高带宽统一内存） | 驻留 4B–8B Q4 量化主模型权重与共享显存缓冲，避免磁盘换页抖动 | — |
-| **iGPU** | **Intel Arc 130T 16GB iGPU**（Vulkan / Ollama 后端） | 运行 **L2 低并发深度决策主模型**（如 `qwen3:4b`，严格 `max_concurrency: 1`），专注高价值跨源推理与前台响应 | `l2.model: qwen3:4b` |
-| **NPU** | **Intel AI Boost NPU**（零显存/算力争抢） | 承载 **L1 轻量级语义初筛打分器**（`cpu_or_npu`，Sprint 1 规划），与 iGPU 主模型并行执行，不占用唯一 L2 槽位 | `l1.device: cpu_or_npu` |
+| **iGPU** | **Intel Arc 130T 16GB iGPU**（`llama.cpp` Vulkan / Ollama 后端） | 运行 **L2 低并发深度决策主模型**（`Qwen3-4B-Instruct-2507-Q4_K_M`，严格 `max_concurrency: 1` / `-np 1`），实测稳态 `21.58 tok/s` | `provider.base_url: http://127.0.0.1:8080/v1` |
+| **NPU** | **Intel AI Boost NPU**（零显存/算力争抢） | 承载 **L1 轻量级语义初筛打分器**（`cpu_or_npu`，Sprint 1），与 iGPU 主模型并行执行，不占用唯一 L2 槽位 | `l1.device: cpu_or_npu` |
+
+### 实测验证结果（Sprint 0 仿真三路对照 + Arc 130T 真机实测）
+
+#### A. Intel Arc 130T 核显真机单槽位抢占实测（`llama.cpp b13664` Vulkan, `-ngl 99 -fa on -np 1`, `Qwen3-4B-Instruct-2507-Q4_K_M`）
+
+- **识别设备**：`Vulkan0: Intel(R) Arc(TM) 130T GPU (16GB) (18384 MiB, 17616 MiB free)`
+- **稳态基线**：冷启动 TTFT `1,561 ms`；预热稳态平均 TTFT **`378.3 ms`**，稳态解码 **`21.58 tok/s`**
+- **真机工程提示**：在较旧 Intel Arc 核显驱动（如 `32.0.101.6554`）下启动 `llama-server` 时设置 `GGML_VK_DISABLE_COOPMAT=1`，可规避 Vulkan Cooperative Matrix 批处理着色器导致的 Prefill 数值异常并保留满血 FP16 核显推理。
+
+| 真机实测指标（Arc 130T 单槽位 `-np 1`） | B2 无抢占 | B3 Cool Breeze 流式抢占 | 实测收益 |
+| :--- | ---: | ---: | :--- |
+| 前台 `P0` 排队等待（Queue Wait） | `10,498.0 ms` | **`3.0 ms`** | **降低 3,499×** |
+| 前台 `P0` 首字延迟（TTFT） | `323.0 ms` | **`147.0 ms`** | **快 2.2×** |
+| 前台 `P0` 端到端延迟（E2E） | `13,429.0 ms` | **`3,080.0 ms`** | **提速 4.36×** |
+| SSE 断开 → `P0` 槽位派发耗时 | N/A | **`0.0 ms`** | `llama-server` 瞬时释放槽位 |
+| 被抢占的 `P3` 摘要恢复（无泄漏） | `0` | **`1`（完整恢复）** | 0 丢任务、0 流泄漏 |
+
+#### B. 520 条多源突发迷你回放集三路统一口径对照（`concurrency = 1`）
+
+| 指标（[datasets/mini_burst_preemption.jsonl](datasets/mini_burst_preemption.jsonl)） | B0 Naive FIFO | B2 L0+优先级（无抢占） | B3-v0.1（L0+优先级+抢占） | 归因说明 |
+| :--- | ---: | ---: | ---: | :--- |
+| LLM 启动调用次数 | `514` | `112` | `128` | **-75.1%（4.1× 压缩）** |
+| 总 Token 消耗（含取消重试） | `72,553` | `18,744` | `20,761` | **-71.4% vs B0**（抢占开销 `2,017` tok） |
+| 前台 `P0` P95 延迟（8/8 匹配） | `807,712.0 ms` | `4,761.0 ms` | **`2,215.0 ms`** | **364.7× vs B0 \| 2.1× 纯抢占收益 vs B2** |
+| 全量 GT 紧急事件 P95（6/6，0 漏报） | `787,456.0 ms` | `18,662.0 ms` | **`18,662.0 ms`** | **42.2× 加速**（含 2 条隐蔽急事 → Sprint 1 L1 攻关） |
+| L0 显式 `P1` 车道 P95（n=5） | N/A | `3,991.0 ms` | **`3,145.0 ms`** | 硬规则直通 + 抢占提速 |
 
 ---
 
@@ -127,9 +153,12 @@ uv run python scripts/demo_burst_preemption.py
 
 # 或通过 CLI 指定数据集 / 回放配置运行对比实验
 uv run cool-breeze-demo --dataset datasets/mini_burst_preemption.jsonl --config configs/replay_sim.yaml
+
+# 4. 在真实本地模型（llama.cpp Vulkan / Ollama）上复现单槽位抢占压测
+uv run python scripts/verify_live_preemption.py --base-url http://127.0.0.1:8080/v1
 ```
 
-如需连接本地 Ollama / llama.cpp Vulkan 端点（默认 `http://127.0.0.1:11434/v1`），请参考 [configs/local_ai_pc_225h.yaml](configs/local_ai_pc_225h.yaml)；确定性离线回放仿真配置位于 [configs/replay_sim.yaml](configs/replay_sim.yaml)，Sprint 0 迷你回放验证集位于 [datasets/mini_burst_preemption.jsonl](datasets/mini_burst_preemption.jsonl)。
+如需连接本地 `llama.cpp` Vulkan / Ollama 端点（默认 `http://127.0.0.1:8080/v1`），请参考 [configs/local_ai_pc_225h.yaml](configs/local_ai_pc_225h.yaml)；确定性离线回放仿真配置位于 [configs/replay_sim.yaml](configs/replay_sim.yaml)，Sprint 0 迷你回放验证集位于 [datasets/mini_burst_preemption.jsonl](datasets/mini_burst_preemption.jsonl)。
 
 ---
 

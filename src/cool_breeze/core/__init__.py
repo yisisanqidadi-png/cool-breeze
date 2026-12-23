@@ -18,6 +18,14 @@ from cool_breeze.core.bus import (
     Subscription,
 )
 from cool_breeze.core.clock import Clock, ManualClock, RealClock, ScaledClock
+from cool_breeze.core.memory_types import (
+    CooldownResult,
+    DeferredAlert,
+    MemoryHit,
+    PreferenceEngineProtocol,
+    PreferenceSignal,
+    WorkingMemoryProtocol,
+)
 from cool_breeze.core.schemas import (
     DecisionRecord,
     EventEpisode,
@@ -70,7 +78,9 @@ __all__ = [
     "BackpressurePolicy",
     "Clock",
     "CoolBreezeRuntime",
+    "CooldownResult",
     "DecisionRecord",
+    "DeferredAlert",
     "EventBus",
     "EventBusStats",
     "EventEpisode",
@@ -81,6 +91,9 @@ __all__ = [
     "LLMRequest",
     "LLMResult",
     "ManualClock",
+    "MemoryHit",
+    "PreferenceEngineProtocol",
+    "PreferenceSignal",
     "Priority",
     "RawEvent",
     "RealClock",
@@ -92,6 +105,7 @@ __all__ = [
     "SlotEventKind",
     "Subscription",
     "UserFeedback",
+    "WorkingMemoryProtocol",
     "build_llm_request_for_episode",
     "load_jsonl_events",
     "load_replay_config",
