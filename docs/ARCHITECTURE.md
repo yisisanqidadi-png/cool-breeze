@@ -2,7 +2,7 @@
 
 本文档阐述 **Cool Breeze**（AIHT2027 课题 5.1：低并发模型下的事件驱动 Personal Agent 框架与高频信号处理）的端到端系统设计、数学模型、并发抢占机制、存储结构与评测方法论。
 
-> **实现边界说明**：本文档同时涵盖 **Sprint 0 v0.1 已落地内核**（`schemas`/`clock`/`bus`/`l0_coalescer`/`priority_queue`/`preemptive_pool`/`sim_provider`/`openai_compat`）与 **Sprint 1–2 Full B3 目标模块**（L1 语义初筛、SQLite 双层记忆与完整 `BreezeBench-v1`），各章节均已明确标注对应阶段。
+> **实现边界说明**：本文档同时涵盖 **Sprint 0 v0.1 已落地内核**（`schemas`/`clock`/`bus`/`l0_coalescer`/`priority_queue`/`preemptive_pool`/`sim_provider`/`openai_compat` 及 Arc 130T 真机单槽位实测）、**Sprint 1 v0.2 核心架构与冻结契约**（[src/cool_breeze/core/memory_types.py](../src/cool_breeze/core/memory_types.py) 记忆/偏好协议、L1 四分量 CPU/NPU 初筛、SQLite WAL + FTS5 CJK 二元分词索引、L2 跨源决策与礼仪状态机），以及 **Sprint 2 `BreezeBench-v1` 全量评测规划**。各章节均已明确标注对应阶段。
 
 ---
 
@@ -60,37 +60,45 @@ flowchart LR
    $$
    默认参数：$W_{\text{idle\_ms}} = 12{,}000\text{ ms}$，$W_{\max\_\text{ms}} = 30{,}000\text{ ms}$，$W_{\max\_\text{events}} = 20$。
 
-### 2.2 L1：轻量语义初筛（Sprint 1 规划 · CPU / Intel AI Boost NPU，5–20ms，0 iGPU 占用）
+### 2.2 L1：轻量语义初筛（Sprint 1 v0.2 · CPU / Intel AI Boost NPU，`< 1ms–20ms`，0 iGPU 占用）
 
-L1 将在独立的 CPU 或 NPU 上计算 `EventEpisode` 的综合相关性得分 $S_{L1}(E) \in [0, 1]$，避免与 L2 主模型争夺 iGPU 显存与执行队列：
+L1 在独立的 CPU 或 Intel AI Boost NPU 上运行，与 L2 主模型彻底解耦（零 iGPU 显存与执行队列争抢）。通过可插拔 `EmbeddingBackend` 协议（默认零外部依赖的 `BilingualLexicalBackend`，基于小写 ASCII/数字词元 + CJK 字符二元切分的混合余弦相似度，CPU 单次打分 `< 1 ms`；可无缝替换为 ONNX Runtime / OpenVINO `bge-small-zh-v1.5-onnx`），计算 `EventEpisode` 的四分量加权相关性得分 $S_{L1}(E) \in [0, 1]$：
 
 $$
 S_{L1}(E) = \text{clip}_{[0,1]}\Big(
-w_{\text{lex}} \cdot S_{\text{BM25}}(E)
-+ w_{\text{emb}} \cdot S_{\text{cos}}(E, Q_{\text{focus}})
-+ w_{\text{mem}} \cdot O_{\text{entity}}(E, \mathcal{M}_{\text{working}})
+w_{\text{urgency}} \cdot S_{\text{urgency}}(E)
++ w_{\text{memory}} \cdot S_{\text{mem}}(E, \mathcal{M}_{\text{working}})
++ w_{\text{novelty}} \cdot S_{\text{novel}}(E)
++ w_{\text{prior}} \cdot S_{\text{prior}}(\text{source})
 + \Delta_{\text{pref}}(E, \mathcal{P}_{\text{user}})
 \Big)
 $$
 
-其中：
-- $S_{\text{BM25}}(E)$：与高优领域词表及近期关注主题的词法匹配度；
-- $S_{\text{cos}}(E, Q_{\text{focus}})$：轻量 Embedding（如 ONNX/OpenVINO `bge-small-zh`）与用户当前工作语义向量的余弦相似度；
-- $O_{\text{entity}}(E, \mathcal{M}_{\text{working}})$：与 SQLite 短期工作记忆中活跃实体的重合度，用于捞出**不含显式关键词的隐蔽急事**；
-- $\Delta_{\text{pref}}(E, \mathcal{P}_{\text{user}}) \in [-0.35, +0.25]$：由用户历史反馈（`useful` 升权、`suppress` 降权）动态维护的偏置。
+默认权重与四分量语义：
+- **`urgency_sim`（$w_{\text{urgency}} = 0.50$）**：与双语业务/运维紧急概念原型（可靠性/指标恶化、安全/认证/发布风险、时效协作阻塞）的最大语义匹配度；若命中否定/演练/已恢复词（如`不用管`、`演练`、`压测脚本`、`已恢复`、`non-blocking`、`一切正常`、`benign`、`newsletter`），施加 `negation_penalty = 0.40` 抑制误报；
+- **`memory_overlap`（$w_{\text{memory}} = 0.25$）**：通过 `WorkingMemoryProtocol.retrieve_related()` 检索 `MemoryHit` 列表，若存在 `is_cross_source=True` 的跨源实体命中则给予强加权，精准捞出**不含显式关键词的隐蔽急事**；
+- **`novelty`（$w_{\text{novelty}} = 0.15$）**：基于每通道最近 `novelty_window_size = 16` 条 Episode 的最大相似度计算 `1.0 - max_sim`，自动压制同频道复读刷屏；
+- **`source_prior`（$w_{\text{prior}} = 0.10$）+ `preference_bias`**：温和的来源先验（`calendar`/`email`/`workspace` 略高于闲聊 `im_group`/`webhook`，同时识别午饭/奶茶/团建等闲聊线索）叠加 `PreferenceEngineProtocol.get_signal()` 返回的 `PreferenceSignal.weight_bias`。
 
-**计划路由阈值**：
-- `fast_tracked == True`：跳过拦截，直接以 `P1_URGENT` 入队；
-- $S_{L1}(E) < \tau_{\text{drop}}$（`0.25`）：静默归档（`silent_log`），零 L2 消耗；
-- $\tau_{\text{drop}} \le S_{L1}(E) < \tau_{\text{promote}}$（`0.65`）：按 `P3_DIGEST` 延迟摘要车道入队；
-- $S_{L1}(E) \ge \tau_{\text{promote}}$：按 `P2_NORMAL`（或跨源升级 `P1_URGENT`）送入 L2。
+**Sprint 1 v0.2 门控与路由阈值**（`L1Config` 通用默认值 `0.24 / 0.42 / 0.62`；校准回放与本机配置 [configs/replay_sim.yaml](../configs/replay_sim.yaml) / [configs/local_ai_pc_225h.yaml](../configs/local_ai_pc_225h.yaml) 采用 `0.34 / 0.45 / 0.62`）：
+- **`P0_FOREGROUND` / `fg_chat`**：无条件直通，`should_escalate=True`、`score=1.0`；
+- **`auto_suppressed` 门控与触发事件隔离**：对非 `fast_tracked` Episode 优先按触发事件自身主题（`trigger_text` / 逐行挽救）查询 `PreferenceSignal.auto_suppressed`，避免同桶中早先被静默的周报/闲聊误吞后续无关急事；确认静默时立即零成本拦截（`SILENT_LOG`，0 LLM Token）；
+- **`fast_tracked == True`（L0 硬规则 `P1_URGENT`）**：跳过丢弃判定，附加 `WorkingMemoryProtocol` 返回的 `related_hits` 后以 `score >= 0.85` 直通 L2；同时 `L0Coalescer` 接入无副作用的 `L1Scorer.is_subtle_urgent_event` 预检钩子，在隐蔽急事入桶瞬间提前冲刷避免等待 12s 滑窗空闲超时；
+- **$S_{L1}(E) < \tau_{\text{drop}}$（默认 `0.24` / 回放 `0.34`）**：静默归档（`silent_log`），零 L2 消耗；
+- **$\tau_{\text{drop}} \le S_{L1}(E) < \tau_{\text{normal}}$（默认 `0.42` / 回放 `0.45`）**：以 `Priority.P3_DIGEST` 进入低优延迟摘要车道；
+- **$\tau_{\text{normal}} \le S_{L1}(E) < \tau_{\text{promote}}$（`0.62`）**：以 `Priority.P2_NORMAL` 常规决策入队；
+- **$S_{L1}(E) \ge \tau_{\text{promote}}$（`0.62`）**：升级为 `Priority.P1_URGENT`，触发流式抢占以快速响应隐蔽紧急事件。
 
 ### 2.3 L2：低并发深度决策器（Intel Arc 130T iGPU，`max_concurrency=1`）
 
-在 Sprint 0 v0.1 中，L2 已通过统一 [LLMProvider](../src/cool_breeze/llm/base.py) 协议接入 [ThrottledSimProvider](../src/cool_breeze/llm/sim_provider.py) 与 [OpenAICompatProvider](../src/cool_breeze/llm/openai_compat.py)，将 `EventEpisode` 转化为结构化 JSON 决策；Sprint 1 将进一步引入跨源 SQLite 记忆检索与完整专注态礼仪门控：
-- `urgency == 5`：无论何种专注态，强打断（`interrupt`）；
-- `urgency in {3, 4}`：`idle` 时立即 `interrupt`；`deep_work` / `in_meeting` 时路由为 `defer_digest` 延后汇总；
-- `urgency <= 2` 或命中冷却指纹：静默归档（`silent_log`）。
+在 Sprint 0 v0.1 中，L2 已通过统一 [LLMProvider](../src/cool_breeze/llm/base.py) 协议接入 [ThrottledSimProvider](../src/cool_breeze/llm/sim_provider.py) 与 [OpenAICompatProvider](../src/cool_breeze/llm/openai_compat.py)，将 `EventEpisode` 转化为结构化 JSON 决策；Sprint 1 v0.2 的 `L2Decider` 进一步绑定 `PreemptivePool`、`WorkingMemoryProtocol` 与 `PreferenceEngineProtocol`：
+- **尾部保真上下文构建与独立决策保护**：将截断可控的 `[CROSS-SOURCE MEMORY]`（来自 `MemoryHit`）注入 Prompt，超长截断时始终优先保留末尾触发急事原文，并在 `LLMRequest.metadata` 中声明 `allow_coalesce=False`，防止调度器队列合并破坏单 Episode 独立决策；
+- **鲁棒多对象 JSON 解析**：`parse_decision_json` 同时扫描 Markdown 代码围栏与全文 `raw_decode`，忽略不含决策字段的元数据 JSON 对象并优先采用最终有效决策；若 4B 模型输出截断或非法 JSON，自动降级兜底并保留保守紧急度，确保管线零崩溃；
+- **跨源升级保护**：当 `related_hits` 中包含高优跨源关联（`hit.is_cross_source and hit.urgency >= 3`）且当前评估 `urgency >= 3` 时，自动协同抬升紧急度防止低估；
+- **实时专注态重检与冷却礼仪最终路由**（委托 `PreferenceEngineProtocol.route_action`）：通过 `focus_state_getter` 在推理返回瞬间重读最新专注态（规避排队/抢占期间专注态切换导致的错判或悬空），同时区分预算压缩降级（`degraded=True, shed=False`）与预算耗尽卸荷（`shed=True`）：
+  - `urgency == 5`：无论何种专注态，强打断（`interrupt`），且可穿透同类冷却期；
+  - `urgency in {3, 4}`：`idle` 且未命中冷却期时 `interrupt`；`deep_work` / `in_meeting` 时路由为 `defer_digest` 并持久化为 `DeferredAlert`，待切回 `idle` 或达到 `next_deferred_deadline_ms()` 超时阈值后统一 Flush（下游投递失败时通过 `unflush_deferred` 原子回滚重试）；
+  - `urgency <= 2`、命中冷却期且未升级或 `auto_suppressed=True`：静默归档（`silent_log`）。
 
 ---
 
@@ -137,78 +145,171 @@ sequenceDiagram
 
 ---
 
-## 4. SQLite 双层轻量记忆与专注态礼仪（Sprint 1 规划 · SQLite Memory & Etiquette）
+## 4. SQLite 双层轻量记忆与专注态礼仪（Sprint 1 v0.2 · `memory_types.py` 冻结契约与 WAL + FTS5）
 
-记忆与偏好状态将持久化于单一本地数据库 `breeze_memory.db`（开启 `PRAGMA journal_mode=WAL` 与 `FTS5` 全文检索），包含三张核心表：
+### 4.1 冻结的数据模型与协议契约
+
+所有 Sprint 1 记忆、打分与决策模块严格面向 [src/cool_breeze/core/memory_types.py](../src/cool_breeze/core/memory_types.py) 中的不可变 Pydantic 模型与运行时协议编程，确保 L1、L2、记忆库与 Runtime 之间零漂移组合：
+
+| 契约名称 | 类型 | 职责说明 |
+| :--- | :--- | :--- |
+| **`MemoryHit`** | Frozen `BaseModel` | 短期跨源工作记忆检索结果，携带 `episode_id`、`source`、`channel_id`、`timestamp_ms`、`summary`、`entities`、`urgency (1..5)`、`relevance_score` 与跨源标记 `is_cross_source` |
+| **`CooldownResult`** | Frozen `BaseModel` | 主题指纹防刷屏检查结果：`topic_fingerprint`、`suppressed`、`escalated`（高紧急度升级穿透）、`last_sent_ms`、`last_urgency`、`reason` |
+| **`PreferenceSignal`** | Frozen `BaseModel` | `(source, channel_id, topic_key)` 维度的用户偏好权重：`weight_bias ∈ [-1.0, 1.0]`、`useful_count`、`snooze_count`、`suppress_count`、`consecutive_suppress` 与 `auto_suppressed` |
+| **`DeferredAlert`** | Frozen `BaseModel` | `deep_work` / `in_meeting` 期间延后的提醒实体，包含 `defer_id`、`episode_id`、`source`、`channel_id`、`topic_key`、`deferred_at_ms` 与完整 `DecisionRecord` |
+| **`WorkingMemoryProtocol`** | `@runtime_checkable Protocol` | 定义 `extract_entities`、`topic_fingerprint`、`record_episode`、`retrieve_related`、`check_cooldown`、`record_alert_sent` |
+| **`PreferenceEngineProtocol`** | `@runtime_checkable Protocol` | 定义 `get_signal`、`apply_feedback`、`route_action`、`enqueue_deferred`、`flush_deferred` |
+
+### 4.2 SQLite WAL + FTS5 CJK-Bigram 持久化设计
+
+记忆与偏好状态持久化于单一本地数据库 `breeze_memory.db`（开启 `PRAGMA journal_mode=WAL` 与 `PRAGMA synchronous=NORMAL`，支撑高并发异步读与低阻塞写），并针对中英文混杂个人工作流采用 **FTS5 + CJK 字符二元切分（CJK-Bigram Indexing）**：
+- 对连续汉字自动生成重叠二元词元（如 `订单回调` → `订单 单回 回调`）并与小写 ASCII/实体词元共同写入 `working_episodes_fts`，无需依赖重型外部中文分词库即可实现毫秒级精确跨源召回；
+- 检索优先级：`retrieve_related` 在 `working_window_ms`（如回放默认 `3,600,000 ms`，本地配置 `1,800,000 ms`）内综合实体重合度与 FTS5 BM25 相关性，优先返回 `is_cross_source=True` 的跨源命中。
 
 ```sql
--- 1. 短期工作记忆滑窗：支撑跨源因果关联与实体追踪
+-- 1. 短期工作记忆滑窗：支撑跨源因果关联与实体追踪（运行时持久化 DB 自动分配会话前缀避免重启冲突）
 CREATE TABLE IF NOT EXISTS working_episodes (
     episode_id      TEXT PRIMARY KEY,
     source          TEXT NOT NULL,
     channel_id      TEXT NOT NULL,
-    window_end_ms   INTEGER NOT NULL,
-    entities_json   TEXT NOT NULL,
+    timestamp_ms    INTEGER NOT NULL,
     summary         TEXT NOT NULL,
-    priority        INTEGER NOT NULL,
-    created_at_ms   INTEGER NOT NULL
+    entities_json   TEXT NOT NULL,
+    search_tokens   TEXT NOT NULL,
+    urgency         INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS working_episodes_time ON working_episodes(timestamp_ms);
 
+-- 实体倒排索引表（外键 ON DELETE CASCADE 自动随滑窗清理，避免大窗口实体查询全表扫描）
+CREATE TABLE IF NOT EXISTS working_episode_entities (
+    episode_id TEXT NOT NULL,
+    entity     TEXT NOT NULL,
+    PRIMARY KEY (episode_id, entity),
+    FOREIGN KEY (episode_id) REFERENCES working_episodes(episode_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS episode_entities_lookup
+    ON working_episode_entities(entity, episode_id);
+
+-- FTS5 辅助索引（由 INSERT/UPDATE/DELETE 触发器按 rowid 同步维护，支持 CJK 二元分词与跨构建降级恢复）
 CREATE VIRTUAL TABLE IF NOT EXISTS working_episodes_fts
-USING fts5(episode_id UNINDEXED, summary, entities_json);
+USING fts5(episode_id UNINDEXED, search_tokens, summary);
 
--- 2. 已发提醒历史与冷却指纹表：防刷屏与升级穿透
+-- 2. 已发提醒历史与冷却指纹表：防刷屏与高紧急度升级穿透
 CREATE TABLE IF NOT EXISTS alert_history (
-    fingerprint       TEXT PRIMARY KEY,
+    topic_fingerprint TEXT PRIMARY KEY,
     last_episode_id   TEXT NOT NULL,
-    last_urgency      INTEGER NOT NULL,
     last_sent_ms      INTEGER NOT NULL,
-    cooldown_until_ms INTEGER NOT NULL,
-    repeat_count      INTEGER NOT NULL DEFAULT 1
+    max_urgency_sent  INTEGER NOT NULL,
+    sent_count        INTEGER NOT NULL DEFAULT 1
 );
 
--- 3. 用户专注态与显式反馈偏好表：驱动 L1 偏移与提醒礼仪
+-- 3. 用户显式反馈与偏好权重表（含反馈幂等日志 feedback_log）
 CREATE TABLE IF NOT EXISTS user_preferences (
-    pref_key      TEXT PRIMARY KEY,
-    pref_value    TEXT NOT NULL,
-    weight_delta  REAL NOT NULL DEFAULT 0.0,
-    updated_at_ms INTEGER NOT NULL
+    source               TEXT NOT NULL,
+    channel_id           TEXT NOT NULL,
+    topic_key            TEXT NOT NULL,
+    weight_bias          REAL NOT NULL DEFAULT 0.0,
+    useful_count         INTEGER NOT NULL DEFAULT 0,
+    snooze_count         INTEGER NOT NULL DEFAULT 0,
+    suppress_count       INTEGER NOT NULL DEFAULT 0,
+    consecutive_suppress INTEGER NOT NULL DEFAULT 0,
+    auto_suppressed      INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source, channel_id, topic_key)
 );
+
+CREATE TABLE IF NOT EXISTS feedback_log (
+    feedback_id  TEXT PRIMARY KEY,
+    episode_id   TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    channel_id   TEXT NOT NULL,
+    topic_key    TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    note         TEXT NOT NULL,
+    timestamp_ms INTEGER NOT NULL
+);
+
+-- 4. 专注态延后汇总队列：原子 UPDATE ... RETURNING 认领，投递失败支持 unflush_deferred 回滚
+CREATE TABLE IF NOT EXISTS deferred_alerts (
+    defer_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    episode_id      TEXT NOT NULL,
+    source          TEXT NOT NULL,
+    channel_id      TEXT NOT NULL,
+    topic_key       TEXT NOT NULL,
+    deferred_at_ms  INTEGER NOT NULL,
+    decision_json   TEXT NOT NULL,
+    flushed         INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS pending_alerts_time
+    ON deferred_alerts(deferred_at_ms) WHERE flushed = 0;
 ```
 
-### 提醒质量与专注态状态机
+### 4.3 提醒质量与专注态状态机
 
 ```mermaid
 stateDiagram-v2
     [*] --> Evaluated: "L2 输出决策 (urgency 1..5)"
-    Evaluated --> SilentArchive: "urgency <= 2 或命中冷却期且未升级"
-    Evaluated --> CheckFocus: "urgency >= 3"
+    Evaluated --> SilentArchive: "auto_suppressed 或 urgency <= 2 或命中冷却期且未升级"
+    Evaluated --> CheckFocus: "urgency >= 3 (含冷却升级穿透)"
 
     CheckFocus --> ImmediateInterrupt: "urgency == 5 (强紧急无视专注态)"
     CheckFocus --> ImmediateInterrupt: "focus == idle 且 urgency >= 3"
     CheckFocus --> DeferDigestPool: "focus in (deep_work, in_meeting) 且 urgency in (3, 4)"
 
-    DeferDigestPool --> DigestFlush: "切回 idle 或达到最大延后时长"
+    DeferDigestPool --> DigestFlush: "切回 idle (force=True) 或超过 max_age_ms"
     DigestFlush --> UserFeedback: "打包推送摘要"
     ImmediateInterrupt --> UserFeedback: "即时触发弹窗/看板提醒"
 
-    UserFeedback --> UpdateMemory: "useful(+权重) / snooze / suppress(-权重)"
+    UserFeedback --> UpdateMemory: "useful(+权重/清零连续suppress) / snooze / suppress(-权重，连续>=2自动静默)"
     UpdateMemory --> [*]
     SilentArchive --> [*]
 ```
 
 ---
 
-## 5. 回放评测与消融方法论（Sprint 0 对比 & Sprint 2 `BreezeBench-v1`）
+## 5. Intel Arc 130T 16GB 真机基准与 Windows AI PC 工程发现（Sprint 0 已验证）
 
-### 5.1 Sprint 0 对比验证模式（已落地）
+为验证单槽位抢占模型在真实端侧消费级硬件上的可行性，Sprint 0 已在 **Intel Core Ultra 5 225H + 32GB LPDDR5-8000 + Intel Arc 130T 16GB iGPU** 平台上完成端到端真机实测（对应配置见 [configs/local_ai_pc_225h.yaml](../configs/local_ai_pc_225h.yaml)）。
 
-在 [scripts/demo_burst_preemption.py](../scripts/demo_burst_preemption.py) 与 [datasets/mini_burst_preemption.jsonl](../datasets/mini_burst_preemption.jsonl)（520 条 12 分钟突发流）上，已通过 `ManualClock` 确定性验证以下三组配置（配置模板见 [configs/replay_sim.yaml](../configs/replay_sim.yaml)）：
-- **`B0 Naive FIFO`**：无 L0 聚合、无优先级、非抢占单槽位 FIFO 直通推理；
-- **`Cool Breeze v0.1 (L0 + Priority, No Preemption)`**：开启 L0 与四级优先级队列，关闭流式抢占（消融流式抢占的独立贡献）；
-- **`Cool Breeze v0.1 (L0 + Priority + Preemption)`**：开启完整 v0.1 信号聚合与流式协作抢占。
+### 5.1 测试环境与部署规格
 
-### 5.2 Sprint 2 `BreezeBench-v1` 五大标准压力场景（S1–S5 · 规划）
+- **推理后端**：`llama.cpp b13664`（Vulkan 后端，识别设备 `Vulkan0: Intel(R) Arc(TM) 130T GPU (16GB) (18384 MiB, 17616 MiB free)`）
+- **本地模型与启动参数**：`Qwen3-4B-Instruct-2507-Q4_K_M`，参数 `-ngl 99 -fa on -np 1`（严格单槽位并发 `max_concurrency=1`）
+- **稳态吞吐基线**：冷启动首字延迟 `1,561 ms`；预热稳态平均 TTFT **`378.3 ms`**，预热稳态平均解码速度 **`21.58 tok/s`**（[configs/replay_sim.yaml](../configs/replay_sim.yaml) 已按 `ttft_ms: 378.0`、`decode_tokens_per_sec: 21.6` 校准）
+
+### 5.2 真机单槽位抢占实测结果
+
+在后台长摘要（`P3_DIGEST`）正在占用唯一推理槽位时突发注入前台交互（`P0_FOREGROUND`）与硬规则紧急决策（`P1_URGENT`）：
+
+| 真机实测指标（Arc 130T `-np 1`） | B2 无抢占 | B3 Cool Breeze 流式抢占 | 实测收益与行为验证 |
+| :--- | ---: | ---: | :--- |
+| 前台 `P0` 排队等待（Queue Wait） | `10,498.0 ms` | **`3.0 ms`** | **降低 3,499×**（近零等待） |
+| 前台 `P0` 首字延迟（TTFT） | `323.0 ms` | **`147.0 ms`** | **快 2.2×** |
+| 前台 `P0` 端到端延迟（E2E） | `13,429.0 ms` | **`3,080.0 ms`** | **提速 4.36×** |
+| SSE 取消 → 槽位派发耗时 | N/A | **`0.0 ms`** | HTTP SSE 断开瞬间 `llama-server` 立即释放槽位 |
+| `P1` 紧急决策结构化输出 | — | **有效 JSON 决策** | `Qwen3-4B` 在 `P1` 车道稳定输出合规 JSON |
+| 被抢占 `P3` 后台摘要恢复 | `0` | **`1`（完整恢复）** | 无任务丢失、无 SSE 连接泄漏 |
+
+### 5.3 Windows AI PC 真机工程发现（Engineering Discoveries）
+
+1. **Intel Arc 旧版 Vulkan 驱动 Cooperative Matrix 异常规避（`GGML_VK_DISABLE_COOPMAT=1`）**：  
+   在较旧的 Intel Arc 核显驱动（实测版本 **`32.0.101.6554`**）上运行 `llama.cpp` Vulkan 时，Vulkan Cooperative Matrix（`coopmat`）批处理着色器会导致 Prefill 阶段出现数值异常/输出退化。启动 `llama-server` 时注入环境变量 **`GGML_VK_DISABLE_COOPMAT=1`**，即可彻底规避该驱动缺陷，同时保留完整的 FP16 核显加速性能。
+2. **Windows 本地回环代理劫持绕过（`trust_env=False`）**：  
+   Windows 系统代理环境变量常默认配置 `NO_PROXY=[::1]` 而遗漏 `127.0.0.1` 或 `localhost`，导致 `httpx.AsyncClient` 自动读取系统代理并把发往 `http://127.0.0.1:8080/v1` 的推理与 SSE 取消请求转发至本地代理端口，造成延迟激增或取消阻塞。在 [src/cool_breeze/llm/openai_compat.py](../src/cool_breeze/llm/openai_compat.py) 与 [configs/local_ai_pc_225h.yaml](../configs/local_ai_pc_225h.yaml) 中显式设置 **`trust_env: false`**，强制直连本地回环地址，确保 `0.0 ms` 级 SSE 断流释放槽位。
+
+---
+
+## 6. 回放评测与消融方法论（Sprint 0–1 对比 & Sprint 2 `BreezeBench-v1`）
+
+### 6.1 Sprint 0–1 对比验证模式
+
+在 [scripts/demo_burst_preemption.py](../scripts/demo_burst_preemption.py) 与 [datasets/mini_burst_preemption.jsonl](../datasets/mini_burst_preemption.jsonl)（520 条 12 分钟突发流）上，已通过 `ManualClock` 与 Arc 130T 校准仿真参数（见 [configs/replay_sim.yaml](../configs/replay_sim.yaml)）确定性验证并扩展以下基线配置：
+- **`B0_naive`（B0 Naive FIFO）**：无 L0 聚合、无 L1 过滤、无优先级、非抢占单槽位 FIFO 直通推理；
+- **`B2_no_preemption`（L0 + Priority, No Preemption）**：开启 L0 与四级优先级队列，关闭流式抢占（消融流式抢占的独立贡献）；
+- **`B3_v01_l0_only`（v0.1 内核）**：开启完整 L0 信号聚合与流式协作抢占（无 L1/记忆）；
+- **`B3_v02_full_cascade`（Sprint 1 v0.2 全漏斗）**：开启 L0 + L1 四分量 CPU/NPU 语义初筛 + SQLite WAL/FTS5 工作记忆与偏好冷却 + L2 跨源决策与流式抢占。
+
+### 6.2 Sprint 2 `BreezeBench-v1` 五大标准压力场景（S1–S5 · 规划）
 
 1. **S1 高频水群风暴（Burst Noise Filtering）**：50–100 条/分钟突发噪声下，检验 L0 压缩比与 L1 捞出隐蔽急事的召回率。
 2. **S2 跨源因果升级（Cross-Source Escalation）**：邮件 CI 报错 + 本地构建失败 + 群聊追问 + 10 分钟后日程串联的跨源升级能力。
@@ -216,14 +317,14 @@ stateDiagram-v2
 4. **S4 专注态礼仪与抗骚扰（Focus Etiquette & Cooldown）**：`deep_work` / `in_meeting` 期间延后汇总与同主题冷却防刷屏。
 5. **S5 反馈自适应进化（Feedback Adaptation）**：连续 `suppress` 某类通知源后自动在 L1 静默拦截。
 
-### 5.3 Full `BreezeBench-v1` 对比基线与量化指标
+### 6.3 Full `BreezeBench-v1` 对比基线与量化指标
 
 | 基线代号 | 配置描述 | 阶段状态 |
 | :--- | :--- | :--- |
 | **B0 Naive Direct** | 无 L0 聚合、无 L1 过滤、FIFO 非抢占单槽位直连 LLM | Sprint 0 已落地 |
 | **B1 Fixed-Window Batch** | 固定时间窗口简单拼接，无 L1 语义初筛，无流式抢占 | Sprint 2 规划 |
 | **B2 Ablation (No L1 / No Preempt)** | 关闭 L1（及可选关闭抢占），量化各组件边际收益 | v0.1 无抢占消融已落地；含 L1 消融 Sprint 2 |
-| **B3 Cool Breeze (Full Local)** | 完整 L0 + L1 + L2 + 流式抢占 + 记忆/反馈闭环（纯本地） | v0.1 内核已落地；Full B3 Sprint 1–2 |
+| **B3 Cool Breeze (Full Local)** | 完整 L0 + L1 + L2 + 流式抢占 + 记忆/反馈闭环（纯本地） | Sprint 1 v0.2 全漏斗已落地；5 场景 `BreezeBench-v1` 评测 Sprint 2 |
 | **B4 Hybrid Spillover（可选拓展）** | 在 B3 基础上启用高水位云端溢出策略对比 | Sprint 2 规划 |
 
 **核心量化指标**：提醒 Precision / Recall / F1、专注态误打断率（False Interruption Rate）、`P0`/`P1` 排队与端到端 P50/P95/P99 延迟、L2 调用压缩比与 Token 节省率。

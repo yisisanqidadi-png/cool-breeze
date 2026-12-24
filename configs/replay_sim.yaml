@@ -1,5 +1,6 @@
-# Cool Breeze — Deterministic Replay Simulation Configuration
+# Cool Breeze — Deterministic Replay Simulation Configuration (Sprint 1 v0.2)
 # Designed for reproducible sub-second CI/benchmark runs without requiring GPU hardware.
+# Provider throughput is calibrated to real Intel Arc 130T 16GB Vulkan steady-state measurements.
 
 mode: replay
 
@@ -38,12 +39,13 @@ l0:
     - "ASAP"
     - "deadline"
 
-# [Planned for Sprint 1] L1: Heuristic/lightweight semantic filter
+# L1: Lightweight 4-component CPU/NPU semantic scorer (Sprint 1 v0.2 active)
 l1:
-  enabled: false               # Planned for Sprint 1
+  enabled: true
   device: cpu_or_npu
-  drop_threshold: 0.25
-  promote_threshold: 0.65
+  drop_threshold: 0.34
+  normal_threshold: 0.45
+  promote_threshold: 0.62
 
 # Low-concurrency preemptive scheduler (matches SchedulerConfig)
 scheduler:
@@ -55,17 +57,25 @@ scheduler:
   degrade_budget_ratio: 0.2
   enable_backpressure: true
 
+# SQLite WAL + FTS5 working memory, alert cooldown, and preference suppression (Sprint 1 v0.2)
+memory:
+  working_window_ms: 3600000       # 60 minutes cross-source working context window
+  alert_cooldown_ms: 1200000       # 20 minutes anti-spam cooldown per topic fingerprint
+  suppress_threshold_count: 2      # Consecutive suppress feedbacks before auto_suppressed
+
 # Deterministic rate-limited streaming simulator (matches ThrottledSimProvider & ReplayConfig)
+# Calibrated to real measured Intel Arc 130T 16GB Qwen3-4B-Instruct-2507-Q4_K_M Vulkan steady state
+# (warm avg TTFT 378.3 ms, warm avg decode 21.58 tok/s).
 provider:
   kind: sim
   name: "sim-arc130t-qwen3-4b"
-  ttft_ms: 280.0
+  ttft_ms: 378.0
   prefill_tokens_per_sec: 350.0
-  decode_tokens_per_sec: 26.0
+  decode_tokens_per_sec: 21.6
   bg_output_tokens: 64
   fg_output_tokens: 48
 
-# Evaluation baselines (Sprint 0 comparison modes)
+# Evaluation baselines (Sprint 1 v0.2 multi-stage cascade & ablation modes)
 eval:
-  baselines: ["B0_naive", "B2_no_preemption", "B3_v01_preemptive"]
+  baselines: ["B0_naive", "B2_no_preemption", "B3_v01_l0_only", "B3_v02_full_cascade"]
   collect_slot_telemetry: true

@@ -484,6 +484,49 @@ async def test_in_queue_coalescing_merges_waiting_p3_into_single_call() -> None:
         assert pool.stats()["coalesced"] == 6
 
 
+async def test_p2_coalescing_opt_out_preserves_independent_decisions() -> None:
+    clock = ManualClock(start_ms=0)
+    provider = MockStreamingProvider(clock, ttft_ms=50, default_chunks=1)
+    cfg = SchedulerConfig(max_concurrency=1, coalesce_high_watermark=6)
+
+    async with PreemptivePool(provider, clock, cfg) as pool:
+        requests = [_make_req(f"decision-{i}", Priority.P2_NORMAL) for i in range(7)]
+        for request in requests:
+            request.metadata["allow_coalesce"] = False
+        tasks = [asyncio.create_task(pool.submit(request)) for request in requests]
+        await _flush_loop_turns()
+        await clock.advance_by(1_000)
+        results = await asyncio.gather(*tasks)
+
+        assert provider.started_requests == requests
+        for request, result in zip(requests, results, strict=True):
+            assert result.request_id == request.request_id
+            assert result.content.strip() == f"{request.request_id}:tok0"
+            assert result.coalesced_request_ids == []
+
+
+async def test_p3_shed_flag_distinguishes_compacted_inference_from_budget_exhaustion() -> None:
+    clock = ManualClock(start_ms=0)
+    provider = MockStreamingProvider(clock, ttft_ms=50, default_chunks=1)
+    cfg = SchedulerConfig(token_budget_per_minute=500, degrade_budget_ratio=0.2)
+
+    async with PreemptivePool(provider, clock, cfg) as pool:
+        pool.token_budget.record(420)
+        task = asyncio.create_task(pool.submit(_make_req("compacted", Priority.P3_DIGEST)))
+        await _flush_loop_turns()
+        await clock.advance_by(100)
+        compacted = await task
+        assert compacted.degraded is True
+        assert compacted.shed is False
+        assert "compacted:tok0" in compacted.content
+
+        pool.token_budget.record(100)
+        shed = await pool.submit(_make_req("shed", Priority.P3_DIGEST))
+        assert shed.degraded is True
+        assert shed.shed is True
+        assert [req.request_id for req in provider.started_requests] == ["compacted"]
+
+
 async def test_token_budget_backpressure_compaction_and_shedding() -> None:
     clock = ManualClock(start_ms=10_000)
     provider = MockStreamingProvider(clock, ttft_ms=50, chunk_interval_ms=25, default_chunks=3)
@@ -526,6 +569,7 @@ async def test_token_budget_backpressure_compaction_and_shedding() -> None:
         p2_res = await p2_task
 
         assert p2_res.degraded is True
+        assert p2_res.shed is False
         sent_p2_req = provider.started_requests[-1]
         assert len(sent_p2_req.user_prompt) <= 80
         assert sent_p2_req.max_tokens == 96
@@ -937,6 +981,7 @@ async def test_p1_06_interrupted_stream_tokens_counted_in_budget() -> None:
         # Because the interrupted P3 tokens counted against budget, requeued P3 now sheds cleanly!
         p3_res = await p3_big
         assert p3_res.degraded is True
+        assert p3_res.shed is True
         assert p3_res.content == DEGRADED_SHED_CONTENT
         assert pool.stats()["shed"] == 1
 
@@ -1095,3 +1140,45 @@ async def test_p2_04_no_promotion_thrashing_when_victim_would_promote_to_incomin
         assert p1_res.preempted_count == 0
         assert p3_sec_res.preempted_count == 1
         assert pool.stats()["promoted"] == 1
+
+
+async def test_compaction_preserves_l2_event_section_over_historical_memory() -> None:
+    """Codex P1-D: backpressure compaction drops optional memory before truncating `[EVENT]`."""
+    clock = ManualClock(start_ms=0)
+    provider = MockStreamingProvider(clock, ttft_ms=50, chunk_interval_ms=25, default_chunks=1)
+    cfg = SchedulerConfig(
+        max_concurrency=1,
+        token_budget_per_minute=500,
+        degrade_budget_ratio=0.5,
+        enable_backpressure=True,
+        compact_prompt_char_limit=220,
+    )
+    structured_prompt = (
+        "[CONTEXT]\nfocus_state=deep_work | source=email | channel_id=inbox | priority=P2_NORMAL\n\n"
+        "[CROSS-SOURCE MEMORY]\n"
+        + ("- [CROSS-SOURCE] im_group:#ops (u=5): P0 production outage 503 rollback\n" * 6)
+        + "\n\n[EVENT]\nPlease review the quarterly documentation checklist by Friday."
+    )
+    async with PreemptivePool(provider, clock, cfg) as pool:
+        pool.token_budget.record(350, clock.now_ms())
+        task = asyncio.create_task(
+            pool.submit(
+                _make_req(
+                    "l2-compact",
+                    Priority.P2_NORMAL,
+                    user_prompt=structured_prompt,
+                    estimated_prompt_tokens=20,
+                )
+            )
+        )
+        await _flush_loop_turns()
+        await clock.advance_by(500)
+        res = await task
+
+    assert res.degraded is True
+    assert res.shed is False
+    sent_prompt = provider.started_requests[-1].user_prompt
+    assert len(sent_prompt) <= 220
+    assert "[EVENT]\n" in sent_prompt
+    assert "quarterly documentation checklist" in sent_prompt
+    assert "P0 production outage 503" not in sent_prompt

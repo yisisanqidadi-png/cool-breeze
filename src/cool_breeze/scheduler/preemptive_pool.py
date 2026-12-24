@@ -689,6 +689,7 @@ class PreemptivePool:
                     preempted_count=item.preempted_count,
                     coalesced_request_ids=list(item.coalesced_request_ids),
                     degraded=degraded,
+                    shed=False,
                     provider_name=self._provider.name,
                 )
 
@@ -921,11 +922,12 @@ class PreemptivePool:
             preempted_count=preempted_count,
             coalesced_request_ids=coalesced_request_ids,
             degraded=True,
+            shed=True,
             provider_name=self._provider.name,
         )
 
-    @staticmethod
-    def _truncate_cleanly(text: str, limit: int) -> str:
+    @classmethod
+    def _truncate_plain(cls, text: str, limit: int) -> str:
         if len(text) <= limit:
             return text
         if limit <= len(COMPACT_TRUNCATION_SUFFIX) + 8:
@@ -940,6 +942,41 @@ class PreemptivePool:
         if split_at >= target_len // 2:
             candidate = candidate[:split_at]
         return candidate.rstrip() + COMPACT_TRUNCATION_SUFFIX
+
+    @classmethod
+    def _truncate_cleanly(cls, text: str, limit: int) -> str:
+        if len(text) <= limit:
+            return text
+
+        # Structured L2 prompts contain `[EVENT]\n`: shed optional `[CROSS-SOURCE MEMORY]`
+        # first and always keep the current event payload (preserving its urgent tail).
+        marker = "\n\n[EVENT]\n"
+        if marker in text or text.startswith("[EVENT]\n"):
+            if marker in text:
+                prefix, event_body = text.rsplit(marker, 1)
+                context_only = prefix.split("\n\n[CROSS-SOURCE MEMORY]", 1)[0]
+            else:
+                context_only = ""
+                event_body = text[len("[EVENT]\n") :]
+
+            bare_marker = "[EVENT]\n"
+            if context_only and len(context_only) + len(marker) + len(event_body) <= limit:
+                return f"{context_only}{marker}{event_body}"
+
+            if len(bare_marker) + len(event_body) <= limit:
+                hdr_budget = limit - len(marker) - len(event_body)
+                if context_only and hdr_budget >= 16:
+                    compact_ctx = cls._truncate_plain(context_only, hdr_budget)
+                    return f"{compact_ctx}{marker}{event_body}"
+                return f"{bare_marker}{event_body}"
+
+            body_budget = max(1, limit - len(bare_marker))
+            if body_budget <= len(COMPACT_SHORT_ELLIPSIS):
+                return f"{bare_marker}{event_body[-body_budget:]}"[:limit]
+            tail_chars = body_budget - len(COMPACT_SHORT_ELLIPSIS)
+            return f"{bare_marker}{COMPACT_SHORT_ELLIPSIS}{event_body[-tail_chars:]}"
+
+        return cls._truncate_plain(text, limit)
 
     def _emit(
         self,

@@ -57,29 +57,35 @@ provider:
   stream_include_usage: true
   trust_env: false                       # Bypass Windows system proxy / NO_PROXY=[::1] for loopback
 
-# [Sprint 1 Planned] L1: Lightweight semantic scorer isolated from the iGPU slot
+# L1: Zero-contention 4-component lightweight semantic scorer isolated from the iGPU slot (Sprint 1 v0.2 active)
+# Default backend: BilingualLexicalBackend (CPU <1ms, zero extra deps); pluggable with ONNX/NPU bge-small-zh-v1.5.
 l1:
-  enabled: false               # Set true in Sprint 1 once L1 ONNX/NPU scorer lands
-  device: cpu_or_npu           # Intel AI Boost NPU / CPU ONNX, zero iGPU contention
+  enabled: true
+  device: cpu_or_npu           # CPU lexical / Intel AI Boost NPU ONNX, zero iGPU contention
   embedding_model: "bge-small-zh-v1.5-onnx"
-  drop_threshold: 0.25         # < 0.25 -> silent_log without hitting L2
-  promote_threshold: 0.65      # >= 0.65 -> P2_NORMAL; [0.25, 0.65) -> P3_DIGEST
+  drop_threshold: 0.34         # < 0.34 -> silent_log without hitting L2
+  normal_threshold: 0.45       # [0.34, 0.45) -> P3_DIGEST; [0.45, 0.62) -> P2_NORMAL
+  promote_threshold: 0.62      # >= 0.62 -> P1_URGENT (semantic fast-track + preemption)
 
-# [Sprint 1 Planned] L2: Deep cross-source reasoning defaults on Arc 130T iGPU
+# L2: Deep cross-source reasoning defaults on Arc 130T iGPU (Sprint 1 v0.2 active)
 l2:
-  model: "qwen3:4b"
+  model: "Qwen3-4B-Instruct-2507-Q4_K_M"
   max_tokens: 256
   temperature: 0.2
-  system_prompt_budget_tokens: 512
+  max_memory_hits: 4
+  max_context_chars: 1800
+  enable_cross_source_escalation_hint: true
 
-# [Sprint 1 Planned] SQLite dual-layer working & preference memory
+# SQLite WAL + FTS5 dual-layer working & preference memory (Sprint 1 v0.2 active)
 memory:
   db_path: "data/breeze_memory.db"
   wal_mode: true
   working_window_ms: 1800000   # 30 minutes cross-source context retention
   alert_cooldown_ms: 300000    # 5 minutes anti-spam cooldown per topic fingerprint
+  suppress_threshold_count: 2  # Consecutive suppress feedbacks before auto_suppressed
+  default_max_defer_ms: 1800000
 
-# [Sprint 1 Planned] Focus etiquette defaults
+# Focus etiquette defaults (Sprint 1 v0.2 active)
 focus:
   initial_state: "idle"
   defer_urgencies_during_focus: [3, 4]

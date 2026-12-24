@@ -24,12 +24,12 @@
 2. **Windows 本地自用闭环模式（Windows Self-Use Closed Loop）**：  
    通过可插拔 `EventSourceAdapter` 与 `NotifierSink`，对接本地文件/Git 监控、Windows 前台专注度感知与本地 OpenAI-Compatible 推理端点（Ollama / llama.cpp Vulkan），并在 Sprint 1–3 逐步完善 FastAPI + WebSocket 实时看板与「有用 / 延后 / 降权」用户反馈闭环。
 
-### 版本演进诚实说明（Sprint 0 v0.1 原型 vs Sprint 1–2 Full B3 目标）
+### 版本演进诚实说明（Sprint 0 v0.1 原型 → Sprint 1 v0.2 全漏斗与记忆闭环）
 
-- **当前已实现（Sprint 0 v0.1 Prototype）**：  
-  `EventBus` + `L0Coalescer`（CPU 0-Token 去噪/去重/硬规则快通/滑窗聚合）+ `AdaptivePriorityQueue` & `PreemptivePool`（四级优先级 + 流式协作抢占 + 防饥饿提权 + 队列内合并 + Token 预算背压）+ `ThrottledSimProvider` / `OpenAICompatProvider`。可在 [scripts/demo_burst_preemption.py](scripts/demo_burst_preemption.py) 中运行 **`B0 Naive FIFO`**、**`Cool Breeze v0.1 [L0 + Priority, No Preemption]`** 与 **`Cool Breeze v0.1 [L0 + Priority + Preemption]`** 的可复现对比。
-- **后续里程碑（Sprint 1–2 Full B3 Target）**：  
-  在 v0.1 内核基础上补齐 **L1 CPU/NPU 轻量语义初筛**、**SQLite WAL/FTS5 双层工作与偏好记忆**、**用户反馈降权自适应闭环**以及完整的 5 场景回放基准 **`BreezeBench-v1`**。
+- **已完成（Sprint 0 v0.1 + Sprint 1 v0.2 Full Local Cascade）**：  
+  `EventBus` + `L0Coalescer`（CPU 0-Token 去噪/去重/硬规则快通/滑窗聚合 + L1 隐蔽急事早冲刷钩子）+ `L1Scorer`（`< 1ms` CPU/NPU 零显存争抢四分量语义初筛与隐蔽急事提权，可插拔 `EmbeddingBackend`）+ `MemoryStore`/`WorkingMemory`/`PreferenceEngine`（SQLite WAL + FTS5 CJK 二元分词跨源记忆、主题冷却穿透、反馈降权自适应与专注态延后原子冲刷/失败回滚）+ `L2Decider`（尾部保真跨源 Prompt、多对象鲁棒 JSON 解析、推理后实时专注态重检）+ `AdaptivePriorityQueue` & `PreemptivePool`（四级优先级 + 流式协作抢占 + 防饥饿提权 + 队列内合并控制 + Token 预算背压与 `shed` 区分）+ `ThrottledSimProvider` / `OpenAICompatProvider`。可在 [scripts/demo_burst_preemption.py](scripts/demo_burst_preemption.py) 中运行 **`B0 Naive FIFO`**、**`B2 No-Preempt`**、**`B3-v0.1 (L0)`** 与 **`B3-v0.2 (Full)`** 四路统一口径对比。
+- **后续里程碑（Sprint 2–3）**：  
+  在 v0.2 全漏斗与记忆闭环基础上，构建 5 场景回放基准 **`BreezeBench-v1`** 与全量消融（Sprint 2），并交付 FastAPI + WebSocket 实时抢占甘特看板与 Windows 原生通知闭环（Sprint 3）。
 
 ---
 
@@ -46,23 +46,23 @@ flowchart TD
 
     Sources --> Bus["统一异步事件总线 EventBus (asyncio.Queue + RawEvent)"]
 
-    subgraph Funnel["三层渐进式信号漏斗 (L0 -> L1 -> L2 Cascade)"]
-        L0["L0 确定性预处理与窗口聚合 (v0.1已实现: CPU / 0 Token)"]
-        L1["L1 轻量语义初筛 (Sprint 1规划: CPU或NPU Embedding+BM25)"]
-        L2["L2 低并发深度决策器 (Arc 130T iGPU: 跨源因果推理与提醒生成)"]
+    subgraph Funnel["三层渐进式信号漏斗 (L0 -> L1 -> L2 Cascade · v0.2已实现)"]
+        L0["L0 确定性预处理与窗口聚合 (CPU / 0 Token)"]
+        L1["L1 轻量语义初筛 (CPU<1ms / 可插拔NPU Embedding)"]
+        L2["L2 低并发深度决策器 (Arc 130T iGPU: 跨源因果推理与专注态礼仪)"]
     end
 
     Bus --> L0
     L0 -->|"噪声丢弃 / 纯心跳归档"| Drop["静默归档与指标统计"]
     L0 -->|"紧急硬规则直通 P1"| Sched
     L0 -->|"压缩事件包 EventEpisode"| L1
-    L1 -->|"低相关度长尾过滤"| Drop
-    L1 -->|"高价值或边界不确定 Episode"| Sched
+    L1 -->|"低相关度 / 自动静默过滤"| Drop
+    L1 -->|"常规入队或隐蔽急事提权 P1"| Sched
     S_FG -->|"P0 最高优先级直通"| Sched
 
-    subgraph Runtime["低并发流式抢占调度内核 (v0.1已实现 PreemptivePool)"]
+    subgraph Runtime["低并发流式抢占调度内核 (PreemptivePool)"]
         Sched["四级优先级调度器 (P0前台 > P1紧急 > P2常规 > P3摘要)"]
-        Coalesce["队列内动态合并 (In-Queue Coalescing) + Token预算背压"]
+        Coalesce["队列内动态合并 (支持决策独立性保护) + Token预算背压"]
         Preempt["流式协作抢占控制器 (Task.cancel 立即释放槽位)"]
         Pool["低并发模型池 (max_concurrency=1..2)"]
         Sched --> Coalesce --> Preempt --> Pool
@@ -70,9 +70,9 @@ flowchart TD
 
     Pool <--> L2
 
-    subgraph Memory["SQLite 双层轻量记忆与偏好层 (Sprint 1规划 breeze_memory.db)"]
-        WM["短期工作记忆滑窗 (跨源实体关联 + 冷却指纹)"]
-        PM["用户专注态与偏好记忆 (DeepWork/Meeting/Idle + 反馈权重)"]
+    subgraph Memory["SQLite WAL/FTS5 双层轻量记忆与偏好层 (v0.2已实现 breeze_memory.db)"]
+        WM["短期工作记忆滑窗 (跨源实体关联 + FTS5 CJK二元分词 + 冷却指纹)"]
+        PM["用户专注态与偏好记忆 (DeepWork/Meeting/Idle + 延后队列 + 反馈权重)"]
     end
 
     L1 -.->|"读取关注词与降权偏好"| PM
@@ -98,12 +98,12 @@ Cool Breeze 针对主流消费级 AI PC 的**端侧异构零争抢**协同而设
 
 | 硬件组件 | 参考配置（实测目标平台） | Cool Breeze 职责分配 | 配置文件参考 |
 | :--- | :--- | :--- | :--- |
-| **CPU** | **Intel Core Ultra 5 225H**（14 核 14 线程，L3 18MB） | 运行 `asyncio` 事件总线、**L0 毫秒级预处理与滑窗聚合（0 Token）**、抢占调度器及 SQLite FTS5 记忆检索（Sprint 1） | [configs/local_ai_pc_225h.yaml](configs/local_ai_pc_225h.yaml) |
+| **CPU** | **Intel Core Ultra 5 225H**（14 核 14 线程，L3 18MB） | 运行 `asyncio` 事件总线、**L0 毫秒级预处理与滑窗聚合（0 Token）**、**L1 `< 1ms` 语义初筛**、抢占调度器及 **SQLite WAL/FTS5 记忆检索** | [configs/local_ai_pc_225h.yaml](configs/local_ai_pc_225h.yaml) |
 | **系统内存** | **32 GB LPDDR5-8000**（高带宽统一内存） | 驻留 4B–8B Q4 量化主模型权重与共享显存缓冲，避免磁盘换页抖动 | — |
 | **iGPU** | **Intel Arc 130T 16GB iGPU**（`llama.cpp` Vulkan / Ollama 后端） | 运行 **L2 低并发深度决策主模型**（`Qwen3-4B-Instruct-2507-Q4_K_M`，严格 `max_concurrency: 1` / `-np 1`），实测稳态 `21.58 tok/s` | `provider.base_url: http://127.0.0.1:8080/v1` |
-| **NPU** | **Intel AI Boost NPU**（零显存/算力争抢） | 承载 **L1 轻量级语义初筛打分器**（`cpu_or_npu`，Sprint 1），与 iGPU 主模型并行执行，不占用唯一 L2 槽位 | `l1.device: cpu_or_npu` |
+| **NPU** | **Intel AI Boost NPU**（零显存/算力争抢） | 预留可插拔 `EmbeddingBackend` 接口，支持将 **L1 轻量级语义初筛**（`bge-small-zh-v1.5-onnx`）卸载至 NPU，与 iGPU 主模型零争抢并行 | `l1.device: cpu_or_npu` |
 
-### 实测验证结果（Sprint 0 仿真三路对照 + Arc 130T 真机实测）
+### 实测验证结果（Arc 130T 真机实测 + Sprint 1 v0.2 四路校准回放）
 
 #### A. Intel Arc 130T 核显真机单槽位抢占实测（`llama.cpp b13664` Vulkan, `-ngl 99 -fa on -np 1`, `Qwen3-4B-Instruct-2507-Q4_K_M`）
 
@@ -119,15 +119,21 @@ Cool Breeze 针对主流消费级 AI PC 的**端侧异构零争抢**协同而设
 | SSE 断开 → `P0` 槽位派发耗时 | N/A | **`0.0 ms`** | `llama-server` 瞬时释放槽位 |
 | 被抢占的 `P3` 摘要恢复（无泄漏） | `0` | **`1`（完整恢复）** | 0 丢任务、0 流泄漏 |
 
-#### B. 520 条多源突发迷你回放集三路统一口径对照（`concurrency = 1`）
+- **Sprint 1 v0.2 真机全漏斗闭环实测**（`verify_live_preemption.py --sprint1-only`，真实 `Qwen3-4B-Instruct-2507-Q4_K_M` + SQLite WAL/FTS5）：
+  12 条混合事件流 → L0 零 Token 过滤 `6` 条纯噪、L1 过滤 `1` 条闲聊（CPU 平均打分 **`0.390 ms`**，零 iGPU 争抢）；无显式关键词的隐蔽急事（订单回调成功率骤降 61%）经 L1 提权至 `P1_URGENT` 并由真实 `Qwen3-4B` 输出合规 JSON（`u=5, interrupt`，`0` fallback）；`DEEP_WORK` 期间审批邮件输出 `u=3, defer_digest` 落库并在切回 `IDLE` 时自动冲刷（`deferred_flushed=1`）；施加 2 次 `suppress` 反馈后，后续同主题跟进在 L1 直接静默拦截（`post_suppress_calls=0`，`errors=0, leaked=0`）。
 
-| 指标（[datasets/mini_burst_preemption.jsonl](datasets/mini_burst_preemption.jsonl)） | B0 Naive FIFO | B2 L0+优先级（无抢占） | B3-v0.1（L0+优先级+抢占） | 归因说明 |
-| :--- | ---: | ---: | ---: | :--- |
-| LLM 启动调用次数 | `514` | `112` | `128` | **-75.1%（4.1× 压缩）** |
-| 总 Token 消耗（含取消重试） | `72,553` | `18,744` | `20,761` | **-71.4% vs B0**（抢占开销 `2,017` tok） |
-| 前台 `P0` P95 延迟（8/8 匹配） | `807,712.0 ms` | `4,761.0 ms` | **`2,215.0 ms`** | **364.7× vs B0 \| 2.1× 纯抢占收益 vs B2** |
-| 全量 GT 紧急事件 P95（6/6，0 漏报） | `787,456.0 ms` | `18,662.0 ms` | **`18,662.0 ms`** | **42.2× 加速**（含 2 条隐蔽急事 → Sprint 1 L1 攻关） |
-| L0 显式 `P1` 车道 P95（n=5） | N/A | `3,991.0 ms` | **`3,145.0 ms`** | 硬规则直通 + 抢占提速 |
+#### B. 520 条多源突发迷你回放集四路统一口径对照（Arc 130T 实测速度校准 `TTFT=378ms, 21.6 tok/s`, `concurrency = 1`）
+
+| 指标（[datasets/mini_burst_preemption.jsonl](datasets/mini_burst_preemption.jsonl)） | B0 Naive FIFO | B2 无抢占 | B3-v0.1 (L0) | B3-v0.2 (Full Cascade) | 归因说明 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| L0 去噪 / 去重（0 Token） | `0` | `170 / 62` | `170 / 62` | `170 / 62` | 纯 CPU 毫秒级确定性过滤 |
+| L1 语义拦截 / 隐蔽急事提权 | `0 / 0` | `0 / 0` | `0 / 0` | **`72 / 3`** | CPU `< 1ms` 四分量初筛 + 隐蔽急事早冲刷 |
+| LLM 启动调用次数 | `514` | `112` | `132` | **`47`** | **`-90.9%`（11.1× 压缩）** |
+| 总 Token 消耗（含取消重试） | `99,688` | `24,331` | `28,003` | **`16,107`** | **`-83.8%` vs B0 \| `-42.5%` vs v0.1** |
+| 前台 `P0` P95 延迟（8/8 匹配） | `1,168,021.0 ms` | `5,389.0 ms` | `2,689.0 ms` | **`2,689.0 ms`** | **`434.4×` vs B0 \| `2.0×` 纯抢占收益 vs B2** |
+| 全量 GT 紧急事件 P95（6/6，0 漏报） | `1,133,686.0 ms` | `19,418.0 ms` | `19,418.0 ms` | **`4,465.0 ms`** | **`253.9×` vs B0 \| `4.3×` vs v0.1**（严格校验 `INTERRUPT` 真阳召回） |
+| L2 礼仪路由（打断 / 延后 / 静默） | `—` | `—` | `—` | **`10 / 3 / 20`** | 专注态延后汇总 + 摘要投递冷却入库 |
+| 流式协作抢占次数（取消开销） | `0` | `0` | `20` (`3,672` tok) | **`6` (`1,951` tok)** | L1 减负后无效抢占下降 70% |
 
 ---
 
@@ -148,7 +154,7 @@ uv sync --extra dev
 # 2. 运行全套单元测试与异步抢占/漏斗验证
 uv run pytest
 
-# 3. 运行 Sprint 0 高频突发与低并发流式抢占演示
+# 3. 运行 Sprint 1 v0.2 四路高频突发与全漏斗抢占对比演示
 uv run python scripts/demo_burst_preemption.py
 
 # 或通过 CLI 指定数据集 / 回放配置运行对比实验
@@ -176,17 +182,18 @@ cool-breeze/
 ├── datasets/
 │   └── mini_burst_preemption.jsonl  # Sprint 0 520 条高频突发与前后台抢占迷你验证集
 ├── scripts/
-│   └── demo_burst_preemption.py     # Sprint 0 直观演示对比脚本
+│   ├── demo_burst_preemption.py     # Sprint 1 v0.2 四路对比演示脚本
+│   └── verify_live_preemption.py    # Arc 130T / Ollama 真机单槽位抢占与联调压测脚本
 ├── src/cool_breeze/
-│   ├── core/                        # schemas.py, clock.py, bus.py, runtime.py
-│   ├── funnel/                      # l0_coalescer.py (v0.1); l1_scorer.py, l2_decider.py (Sprint 1)
+│   ├── core/                        # schemas.py, memory_types.py, clock.py, bus.py, runtime.py
+│   ├── funnel/                      # l0_coalescer.py, l1_scorer.py, l2_decider.py (v0.2已实现)
 │   ├── scheduler/                   # priority_queue.py, preemptive_pool.py
-│   ├── memory/                      # SQLite 双层工作与偏好记忆 (Sprint 1)
+│   ├── memory/                      # store.py, working_memory.py, preference.py (SQLite WAL+FTS5)
 │   ├── llm/                         # base.py, openai_compat.py, sim_provider.py
-│   ├── adapters/                    # 自用外部信号源与通知适配器 (Sprint 1-3)
+│   ├── adapters/                    # 自用外部信号源与通知适配器 (Sprint 2-3)
 │   ├── eval/                        # BreezeBench-v1 评测与基线对比 (Sprint 2)
 │   └── web/                         # FastAPI + WebSocket 可观测看板 (Sprint 3)
-└── tests/                           # 单元测试与竞态/抢占测试
+└── tests/                           # 单元测试、竞态抢占、记忆持久化与 Sprint 1 E2E 回归测试
 ```
 
 ---
@@ -196,7 +203,7 @@ cool-breeze/
 | 阶段 | 时间窗口 | 核心里程碑 |
 | :--- | :--- | :--- |
 | **Sprint 0（立项原型 · 已完成）** | 2026/12/23 – 2027/01/10 | 冻结 Pydantic 核心契约与 Clock 抽象；打通 `EventBus` + `L0Coalescer` + `PreemptivePool` 流式抢占；完成 `ThrottledSimProvider` / `OpenAICompatProvider` 与 520 条 `mini_burst_preemption.jsonl` 三路对比 Demo |
-| **Sprint 1（异构漏斗与记忆）** | 2027/01/11 – 2027/02/05 | 落地 L1 CPU/NPU 轻量语义初筛、SQLite WAL/FTS5 双层记忆与反馈降权、L2 跨源决策引擎，以及 Intel Arc 130T 真机 Vulkan/Ollama 联调 |
+| **Sprint 1（异构漏斗与记忆 · 已完成）** | 2027/01/11 – 2027/02/05 | 落地 L1 四分量 CPU/NPU 轻量语义初筛、SQLite WAL/FTS5 双层记忆与反馈降权、L2 跨源决策与专注态延后回滚机制、四路 Arc 130T 校准回放验证与全套 P1 加固回归测试 |
 | **Sprint 2（基准与消融评测）** | 2027/02/06 – 2027/02/22 | 构建并开源 5 场景回放基准 **`BreezeBench-v1`**，完成 `B0`–`B3`（及端云溢出 `B4`）全量消融与真机实测报告 |
 | **Sprint 3（自用闭环与交付）** | 2027/02/23 – 2027/03 上旬 | 交付 FastAPI + WebSocket 实时抢占甘特看板、Windows 原生通知闭环与多源实战演示，完成 GitHub 与魔搭双向终版开源 |
 

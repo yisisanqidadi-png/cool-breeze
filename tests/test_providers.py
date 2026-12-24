@@ -106,6 +106,42 @@ async def test_sim_default_responses(prompt, action):
 
 
 @pytest.mark.parametrize(
+    ("event", "action", "urgency"),
+    [
+        ("订单回调成功率掉到 61%", "interrupt", 5),
+        ("OAuth signing secret rotates tonight, requests returning 401", "interrupt", 5),
+        ("网关返回 5xx", "interrupt", 5),
+        ("连接池耗尽", "interrupt", 5),
+        ("Worker OOMKilled", "interrupt", 5),
+        ("CI failed", "interrupt", 5),
+        ("会议 10 分钟后开始", "interrupt", 5),
+        ("15分钟后截止", "interrupt", 5),
+        ("Review in 15 minutes", "interrupt", 5),
+        ("会议 16 分钟后开始", "defer_digest", 3),
+        ("Zoom 会议室 1500", "defer_digest", 3),
+        ("Review requested", "defer_digest", 3),
+        ("Waiting for approval", "defer_digest", 3),
+        ("这条告警是演练压测脚本触发的，不用管", "silent_log", 1),
+        ("Build failed (non-blocking)\n503 已恢复\nbenign OOM", "silent_log", 1),
+        ("这条告警是演练压测脚本触发的，不用管\n网关返回 503", "interrupt", 5),
+        ("This is not urgent, review when free", "defer_digest", 3),
+        ("Non-urgent FYI update", "silent_log", 1),
+        ("注意这不是演练！线上支付网关接口持续报错", "interrupt", 5),
+        ("午餐合照", "silent_log", 1),
+    ],
+)
+def test_sim_decision_uses_only_event_and_negates_per_line(event, action, urgency):
+    prompt = (
+        "[CONTEXT]\npriority=P1_URGENT\n\n"
+        "[CROSS-SOURCE MEMORY]\nP0 生产宕机，会议截止\n\n"
+        f"[EVENT]\n{event}"
+    )
+    decision = json.loads(default_decision_response(_request(prompt)))
+    assert (decision["action"], decision["urgency"]) == (action, urgency)
+    assert decision["summary"] == event
+
+
+@pytest.mark.parametrize(
     "foreground",
     [{"source": EventSource.FOREGROUND_CHAT}, {"metadata": {"semantic_mode": "foreground"}}],
 )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Callable
 
 from cool_breeze.core.clock import Clock
@@ -15,18 +16,57 @@ _URGENT = (
     "宕机",
     "p0",
     "生产",
-    "ci失败",
+    "报错",
+    "超时",
     "error",
     "down",
     "outage",
     "build failed",
+    "成功率",
+    "掉到",
+    "跌破",
+    "飙升",
+    "oauth",
+    "signing",
+    "连接池",
+    "耗尽",
+    "热修复",
+    "签名",
+    "证书过期",
+    "拒掉",
 )
-_FOLLOW_UP = ("deadline", "演示", "汇报", "@我", "会议", "截止")
+_INCIDENT = re.compile(
+    r"\b(?:401|403|5xx|5\d\d|oom(?:killed)?)\b"
+    r"|\bci\s*(?:失败|fail)"
+    r"|(?<!not\s)(?<!non-)(?<!non\s)\burgent\b",
+    re.ASCII,
+)
+_IMMINENT = re.compile(
+    r"(?<!\d)(?:\d|1[0-5])\s*分钟后"
+    r"|\bin\s+(?:\d|1[0-5])\s*(?:m|mins?|minutes?)\b"
+)
+_NEGATED_RE = re.compile(
+    r"(?<!不是)(?<!非)演练"
+    r"|压测脚本|不用管|已恢复|一切正常|非紧急"
+    r"|\b(?:non[-_\s]?blocking|benign|not\s+urgent|non[-_\s]?urgent|false\s+alarm)\b"
+    r"|(?<!not\s)(?<!not\sa\s)\bdrill\b"
+)
+_FOLLOW_UP = ("deadline", "演示", "汇报", "@我", "会议", "截止", "review", "approval")
+
+
+def _is_urgent(line: str) -> bool:
+    if _NEGATED_RE.search(line) is not None:
+        return False
+    return (
+        any(cue in line for cue in _URGENT)
+        or _INCIDENT.search(line) is not None
+        or _IMMINENT.search(line) is not None
+    )
 
 
 def default_decision_response(request: LLMRequest) -> str:
     """Produce a short assistant reply or a compact, reproducible reminder decision."""
-    prompt = request.user_prompt.strip()
+    prompt = request.user_prompt.split("\n\n[EVENT]\n", 1)[-1].strip()
     if (
         request.priority == Priority.P0_FOREGROUND
         or request.source == EventSource.FOREGROUND_CHAT
@@ -39,7 +79,7 @@ def default_decision_response(request: LLMRequest) -> str:
         return "建议先处理影响线上服务或临近截止时间的事项，再集中查看其余消息。你可以把具体内容发来，我帮你逐项梳理。"
 
     folded = prompt.casefold()
-    if any(cue in folded for cue in _URGENT) and "不用管" not in folded:
+    if any(_is_urgent(line) for line in folded.splitlines()):
         action, urgency = ReminderAction.INTERRUPT, 5
         title, reasoning = "紧急事项", "消息涉及紧急情况或服务异常，需要立即确认。"
     elif any(cue in folded for cue in _FOLLOW_UP):

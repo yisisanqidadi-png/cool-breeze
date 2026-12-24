@@ -945,4 +945,96 @@ def test_l0_urgent_negation_keywords_suppress_drill_alerts() -> None:
     assert coalescer.stats.fast_tracked_episodes == 0
 
 
+def test_l0_custom_episode_id_prefix_avoids_restart_collision() -> None:
+    default_l0 = L0Coalescer(clock=ManualClock(start_ms=0))
+    ep_default = default_l0.ingest(
+        _make_event("e-def", 100, content="@我 check status")
+    )[0]
+    assert ep_default.episode_id == "ep-000001"
+
+    scoped_l0 = L0Coalescer(
+        config=L0Config(episode_id_prefix="s1a2b3c4-ep"),
+        clock=ManualClock(start_ms=0),
+    )
+    ep1 = scoped_l0.ingest(_make_event("e-1", 100, content="@我 first urgent"))[0]
+    ep2 = scoped_l0.ingest(_make_event("e-2", 200, content="@我 second urgent"))[0]
+    assert ep1.episode_id == "s1a2b3c4-ep-000001"
+    assert ep2.episode_id == "s1a2b3c4-ep-000002"
+    assert ep1.episode_id != ep_default.episode_id
+
+
+def test_l0_records_trigger_metadata_when_flushing_buffered_context() -> None:
+    coalescer = L0Coalescer(
+        clock=ManualClock(start_ms=0),
+        early_urgent_check=lambda ev: "error rate spike" in ev.content.lower(),
+    )
+
+    # Buffer a newsletter message in #shared-feed
+    assert (
+        coalescer.ingest(
+            _make_event(
+                "news-1",
+                1_000,
+                channel_id="#shared-feed",
+                sender="news-bot",
+                content="news-feed: weekly cloud digest #42",
+                metadata={"topic": "news-feed"},
+            )
+        )
+        == []
+    )
+
+    # Early L1 semantic urgent arrives in same channel while newsletter is buffered
+    early_eps = coalescer.ingest(
+        _make_event(
+            "urg-sem-1",
+            2_500,
+            channel_id="#shared-feed",
+            sender="alert-bot",
+            content="payment-api production gateway error rate spike to 90%",
+        )
+    )
+    assert len(early_eps) == 1
+    ep_sem = early_eps[0]
+    assert ep_sem.event_ids == ["news-1", "urg-sem-1"]
+    assert ep_sem.metadata["urgent_reason"] == "l1_semantic_early_flush"
+    assert ep_sem.metadata["trigger_event_id"] == "urg-sem-1"
+    assert (
+        ep_sem.metadata["trigger_text"]
+        == "payment-api production gateway error rate spike to 90%"
+    )
+    assert ep_sem.metadata["trigger_sender"] == "alert-bot"
+    assert ep_sem.metadata["trigger_timestamp_ms"] == 2_500
+    assert ep_sem.metadata["trigger_metadata"] == {}
+
+    # Also verify hard-rule urgent fast-track records trigger_* when flushing buffered context
+    assert (
+        coalescer.ingest(
+            _make_event(
+                "news-2",
+                5_000,
+                channel_id="#shared-feed",
+                sender="news-bot",
+                content="news-feed: afternoon edition",
+            )
+        )
+        == []
+    )
+    hard_eps = coalescer.ingest(
+        _make_event(
+            "urg-hard-1",
+            6_000,
+            channel_id="#shared-feed",
+            sender="oncall",
+            content="@我 生产故障立刻排查",
+        )
+    )
+    assert len(hard_eps) == 1
+    assert hard_eps[0].metadata["trigger_event_id"] == "urg-hard-1"
+    assert hard_eps[0].metadata["trigger_text"] == "@我 生产故障立刻排查"
+    assert hard_eps[0].metadata["trigger_sender"] == "oncall"
+    assert hard_eps[0].metadata["trigger_timestamp_ms"] == 6_000
+
+
+
 

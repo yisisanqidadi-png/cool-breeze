@@ -1,4 +1,4 @@
-"""Runnable Sprint 0 comparison script: B0 Naive vs B2 No-Preempt vs Cool Breeze v0.1."""
+"""Runnable comparison script: B0 Naive vs B2 No-Preempt vs v0.1 (L0) vs v0.2 (Full Cascade)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from cool_breeze.core.runtime import ReplayConfig, load_replay_config  # noqa: E
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Cool Breeze v0.1 Sprint 0 Replay Demo")
+    parser = argparse.ArgumentParser(description="Cool Breeze v0.2 Replay Demo")
     parser.add_argument(
         "--config",
         type=Path,
@@ -42,8 +42,8 @@ def main() -> None:
     if args.dataset is not None:
         dataset = args.dataset
 
-    naive, no_preempt, breeze = asyncio.run(run_demo(dataset, config=cfg))
-    print(format_comparison_table(naive, no_preempt, breeze, config=cfg))
+    naive, no_preempt, breeze_v01, full_v02 = asyncio.run(run_demo(dataset, config=cfg))
+    print(format_comparison_table(naive, no_preempt, breeze_v01, full_v02, config=cfg))
 
 
 if __name__ == "__main__":

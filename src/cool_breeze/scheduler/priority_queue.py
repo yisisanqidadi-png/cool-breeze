@@ -471,7 +471,8 @@ class AdaptivePriorityQueue:
         Only merges waiting requests sharing compatible
         `(effective_priority, source, channel_id, system_prompt, temperature)`
         (with `source is not None`), storing constituent `(request, future)` pairs
-        in O(N) and deferring prompt string assembly until dispatch.
+        in O(N) and deferring prompt string assembly until dispatch. A live
+        constituent with `allow_coalesce=False` keeps its item independent.
         """
         watermark = self._coalesce_high_watermark if high_watermark is None else high_watermark
         emitted: list[SlotEvent] = []
@@ -499,7 +500,9 @@ class AdaptivePriorityQueue:
                         continue
                     lead_req = live[0].request
                     src = lead_req.source
-                    if src is None:
+                    if src is None or any(
+                        c.request.metadata.get("allow_coalesce", True) is False for c in live
+                    ):
                         new_lane.append(item)
                         continue
 

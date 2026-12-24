@@ -144,6 +144,7 @@ class LLMResult(BaseModel):
     preempted_count: int = Field(default=0, ge=0)
     coalesced_request_ids: list[str] = Field(default_factory=list)
     degraded: bool = False
+    shed: bool = False
     provider_name: str = ""
 
 

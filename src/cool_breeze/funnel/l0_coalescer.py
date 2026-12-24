@@ -83,6 +83,7 @@ class L0Config(BaseModel):
     vip_senders: list[str] = Field(default_factory=list)
     noise_patterns: list[str] = Field(default_factory=lambda: list(DEFAULT_NOISE_PATTERNS))
     calendar_urgent_lead_ms: int = Field(default=900_000, ge=0)
+    episode_id_prefix: str = Field(default="ep", min_length=1)
 
 
 class L0Stats(BaseModel):
@@ -203,10 +204,12 @@ class L0Coalescer:
         config: L0Config | None = None,
         clock: Clock | None = None,
         on_focus_change: Callable[[FocusState, RawEvent], None] | None = None,
+        early_urgent_check: Callable[[RawEvent], bool] | None = None,
     ) -> None:
         self._config = config or L0Config()
         self._clock: Clock = clock or RealClock()
         self._on_focus_change = on_focus_change
+        self._early_urgent_check = early_urgent_check
 
         self._compiled_noise: list[re.Pattern[str]] = [
             re.compile(pattern, re.IGNORECASE) for pattern in self._config.noise_patterns
@@ -339,6 +342,7 @@ class L0Coalescer:
         priority: Priority,
         fast_tracked: bool,
         fast_track_reason: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> EventEpisode:
         self._episode_seq += 1
         first = events[0]
@@ -356,11 +360,25 @@ class L0Coalescer:
                 senders.append(ev.sender)
 
         merged_metadata["senders"] = senders
+        if len(events) > 1:
+            merged_metadata["event_entries"] = [
+                {
+                    "event_id": ev.event_id,
+                    "text": ev.content,
+                    "sender": ev.sender,
+                    "timestamp_ms": ev.timestamp_ms,
+                    "metadata": dict(ev.metadata),
+                }
+                for ev in events
+            ]
         if fast_track_reason is not None:
             merged_metadata["fast_track_reason"] = fast_track_reason
+        if extra_metadata:
+            merged_metadata.update(extra_metadata)
 
+        prefix = self._config.episode_id_prefix.strip().rstrip("-") or "ep"
         episode = EventEpisode(
-            episode_id=f"ep-{self._episode_seq:06d}",
+            episode_id=f"{prefix}-{self._episode_seq:06d}",
             source=first.source,
             channel_id=first.channel_id,
             window_start_ms=window_start_ms,
@@ -384,6 +402,7 @@ class L0Coalescer:
         priority: Priority = Priority.P2_NORMAL,
         fast_tracked: bool = False,
         fast_track_reason: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> EventEpisode:
         bucket = self._buckets.pop(key)
         return self._build_episode(
@@ -391,7 +410,24 @@ class L0Coalescer:
             priority=priority,
             fast_tracked=fast_tracked,
             fast_track_reason=fast_track_reason,
+            extra_metadata=extra_metadata,
         )
+
+    @staticmethod
+    def _build_trigger_metadata(
+        event: RawEvent,
+        *,
+        reason: str,
+        include_trigger_fields: bool,
+    ) -> dict[str, Any]:
+        meta: dict[str, Any] = {"urgent_reason": reason}
+        if include_trigger_fields:
+            meta["trigger_event_id"] = event.event_id
+            meta["trigger_text"] = event.content
+            meta["trigger_sender"] = event.sender
+            meta["trigger_timestamp_ms"] = event.timestamp_ms
+            meta["trigger_metadata"] = dict(event.metadata)
+        return meta
 
     def ingest(self, event: RawEvent) -> list[EventEpisode]:
         """Synchronously ingest one `RawEvent` and return 0 or more emitted `EventEpisode`s."""
@@ -449,7 +485,9 @@ class L0Coalescer:
 
         # 6. Hard-rule urgent fast-track: flush recent buffered context TOGETHER with this event.
         if urgent_reason is not None:
+            is_multiline = ("\n" in event.content) or ("\r" in event.content)
             if existing is not None:
+                had_buffered = len(existing.events) > 0
                 existing.add(event)
                 emitted.append(
                     self._emit_bucket(
@@ -457,6 +495,11 @@ class L0Coalescer:
                         priority=Priority.P1_URGENT,
                         fast_tracked=True,
                         fast_track_reason=urgent_reason,
+                        extra_metadata=self._build_trigger_metadata(
+                            event,
+                            reason=urgent_reason,
+                            include_trigger_fields=had_buffered or is_multiline,
+                        ),
                     )
                 )
             else:
@@ -466,11 +509,17 @@ class L0Coalescer:
                         priority=Priority.P1_URGENT,
                         fast_tracked=True,
                         fast_track_reason=urgent_reason,
+                        extra_metadata=self._build_trigger_metadata(
+                            event,
+                            reason=urgent_reason,
+                            include_trigger_fields=is_multiline,
+                        ),
                     )
                 )
             return emitted
 
         # 7. Normal buffering into per-(source, channel_id) bucket.
+        had_prior_buffered = existing is not None and len(existing.events) > 0
         if existing is None:
             existing = _ChannelBucket(
                 source=event.source,
@@ -481,6 +530,23 @@ class L0Coalescer:
             )
             self._buckets[bucket_key] = existing
         existing.add(event)
+
+        if self._early_urgent_check is not None and self._early_urgent_check(event):
+            is_multiline = ("\n" in event.content) or ("\r" in event.content)
+            emitted.append(
+                self._emit_bucket(
+                    bucket_key,
+                    priority=Priority.P1_URGENT,
+                    fast_tracked=False,
+                    fast_track_reason="l1_semantic_early_flush",
+                    extra_metadata=self._build_trigger_metadata(
+                        event,
+                        reason="l1_semantic_early_flush",
+                        include_trigger_fields=had_prior_buffered or is_multiline,
+                    ),
+                )
+            )
+            return emitted
 
         if len(existing.events) >= self._config.window_max_events:
             emitted.append(self._emit_bucket(bucket_key))
