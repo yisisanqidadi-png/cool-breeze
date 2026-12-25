@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS working_episodes (
     summary TEXT NOT NULL,
     entities_json TEXT NOT NULL,
     search_tokens TEXT NOT NULL,
-    urgency INTEGER NOT NULL
+    urgency INTEGER NOT NULL,
+    privacy_sensitive INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS working_episodes_time ON working_episodes(timestamp_ms);
 CREATE TABLE IF NOT EXISTS working_episode_entities (
@@ -156,6 +157,16 @@ class MemoryStore:
         search = _FTS_SCHEMA if self.fts5_available else _DISABLE_FTS
         with db:
             db.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA + search)
+            cols = {
+                row["name"]
+                for row in db.execute("PRAGMA table_info(working_episodes)").fetchall()
+            }
+            if "privacy_sensitive" not in cols:
+                # Conservatively classify pre-existing rows from legacy schemas (which discarded
+                # sensitivity metadata) as private so they cannot spill over to cloud providers.
+                db.execute(
+                    "ALTER TABLE working_episodes ADD COLUMN privacy_sensitive INTEGER NOT NULL DEFAULT 1"
+                )
             if self.fts5_available and not indexed:
                 db.execute("DELETE FROM working_episodes_fts")
                 db.execute(

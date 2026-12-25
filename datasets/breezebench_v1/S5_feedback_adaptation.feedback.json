@@ -1,0 +1,22 @@
+{
+  "scenario_id": "S5_feedback_adaptation",
+  "title": "S5 反馈自适应进化 (Closed-Loop Feedback Suppression)",
+  "description": "两次专注休息期实际送达摘要后施加 2 次 suppress 反馈，检验 L1 0-Token 自动静默与同通道真实急事隔离保护。",
+  "feedback_hooks": {
+    "s5-0007": [
+      "suppress"
+    ],
+    "s5-0008": [
+      "suppress"
+    ],
+    "s5-0025": [
+      "suppress"
+    ],
+    "s5-0026": [
+      "suppress"
+    ],
+    "s5-0089": [
+      "useful"
+    ]
+  }
+}

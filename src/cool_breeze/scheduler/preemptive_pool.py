@@ -465,6 +465,22 @@ class PreemptivePool:
             return False
         return True
 
+    def _local_only_capacity(self) -> int | None:
+        raw_cap = getattr(self._provider, "local_capacity", None)
+        if isinstance(raw_cap, int) and 0 < raw_cap < self._config.max_concurrency:
+            return raw_cap
+        return None
+
+    def _all_local_slots_busy(self, local_cap: int) -> bool:
+        return (
+            sum(
+                1
+                for sid, slot in self._active_slots.items()
+                if sid < local_cap and slot.generation == self._generation
+            )
+            >= local_cap
+        )
+
     def _reconcile_preemption(self) -> None:
         """Reconcile waiting high-priority items against occupied slots across all lanes."""
         if not self._config.enable_preemption:
@@ -475,6 +491,84 @@ class PreemptivePool:
         active_this_gen = [
             s for s in self._active_slots.values() if s.generation == self._generation
         ]
+        local_cap = self._local_only_capacity()
+
+        # 1. Local-capacity preemption: when a hybrid provider separates local slots
+        #    (`slot_id < local_cap`) from cloud overflow slots, waiting privacy-sensitive
+        #    requests can only occupy local slots and must ONLY preempt local jobs (never
+        #    cloud overflow slots that cannot execute private requests).
+        if local_cap is not None:
+            active_local = [s for s in active_this_gen if s.slot_id < local_cap]
+            free_local = max(0, local_cap - len(active_local))
+            reclaiming_local = sum(1 for s in active_local if s.is_reclaiming)
+            avail_local = free_local + reclaiming_local
+            non_reclaiming_local = [s for s in active_local if not s.is_reclaiming]
+            waiting_priv = self._queue.peek_top_private_priorities(
+                avail_local + len(non_reclaiming_local)
+            )
+            if non_reclaiming_local and len(waiting_priv) > avail_local:
+                priv_overflow = waiting_priv[avail_local:]
+                local_candidates = sorted(
+                    non_reclaiming_local,
+                    key=lambda s: (int(s.item.effective_priority), s.started_ms),
+                    reverse=True,
+                )
+                for incoming_prio in priv_overflow:
+                    if not local_candidates:
+                        break
+                    chosen_idx: int | None = None
+                    for idx, candidate in enumerate(local_candidates):
+                        if self._can_preempt(incoming_prio, candidate):
+                            chosen_idx = idx
+                            break
+                    if chosen_idx is None:
+                        continue
+                    victim = local_candidates.pop(chosen_idx)
+                    if not victim.worker_task.done() and victim.worker_task.cancel():
+                        victim.preempted = True
+                        victim.preempted_by_priority = incoming_prio
+
+            # 2. Eligible overflow/global pass: ONLY public waiting requests may preempt
+            #    cloud slots (or remaining local slots not already reserved for private waiters).
+            free_slots = max(0, self._config.max_concurrency - len(active_this_gen))
+            reclaiming_slots = sum(1 for s in active_this_gen if s.is_reclaiming)
+            reclaiming_local_after = sum(1 for s in active_local if s.is_reclaiming)
+            local_reserved = min(len(waiting_priv), free_local + reclaiming_local_after)
+            available_for_public = max(0, (free_slots + reclaiming_slots) - local_reserved)
+
+            non_reclaiming = [s for s in active_this_gen if not s.is_reclaiming]
+            if not non_reclaiming:
+                return
+
+            waiting_public = self._queue.peek_top_public_priorities(
+                available_for_public + len(non_reclaiming)
+            )
+            if len(waiting_public) <= available_for_public:
+                return
+
+            overflow_priorities = waiting_public[available_for_public:]
+            candidates = sorted(
+                non_reclaiming,
+                key=lambda s: (int(s.item.effective_priority), s.started_ms),
+                reverse=True,
+            )
+            for incoming_prio in overflow_priorities:
+                if not candidates:
+                    break
+                chosen_idx = None
+                for idx, candidate in enumerate(candidates):
+                    if self._can_preempt(incoming_prio, candidate):
+                        chosen_idx = idx
+                        break
+                if chosen_idx is None:
+                    continue
+                victim = candidates.pop(chosen_idx)
+                if not victim.worker_task.done() and victim.worker_task.cancel():
+                    victim.preempted = True
+                    victim.preempted_by_priority = incoming_prio
+            return
+
+        # 2. Homogeneous global slot preemption across all slots.
         free_slots = max(0, self._config.max_concurrency - len(active_this_gen))
         reclaiming_slots = sum(1 for s in active_this_gen if s.is_reclaiming)
         available_for_waiting = free_slots + reclaiming_slots
@@ -499,7 +593,7 @@ class PreemptivePool:
         for incoming_prio in overflow_priorities:
             if not candidates:
                 break
-            chosen_idx: int | None = None
+            chosen_idx = None
             for idx, candidate in enumerate(candidates):
                 if self._can_preempt(incoming_prio, candidate):
                     chosen_idx = idx
@@ -516,9 +610,22 @@ class PreemptivePool:
         """Long-lived execution loop owning a single concurrency slot for `generation`."""
         current_task = asyncio.current_task()
         assert current_task is not None
+        local_cap = self._local_only_capacity()
+        overflow_only = local_cap is not None and slot_id >= local_cap
+        slot_predicate = (
+            (
+                lambda queued_item: not queued_item.is_privacy_sensitive()
+                and self._all_local_slots_busy(local_cap)
+            )
+            if overflow_only and local_cap is not None
+            else None
+        )
 
         while self._state == PoolLifecycleState.RUNNING and self._generation == generation:
-            item = await self._queue.wait_for_item(now_ms_fn=self._clock.now_ms)
+            item = await self._queue.wait_for_item(
+                now_ms_fn=self._clock.now_ms,
+                predicate=slot_predicate,
+            )
             if (
                 item is None
                 or self._state != PoolLifecycleState.RUNNING
@@ -594,12 +701,25 @@ class PreemptivePool:
                 )
 
                 try:
+                    if (
+                        local_cap is not None
+                        and slot_id < local_cap
+                        and self._all_local_slots_busy(local_cap)
+                    ):
+                        await self._queue.notify_waiters()
+                    dispatch_request = (
+                        exec_request.model_copy(
+                            update={"metadata": {**exec_request.metadata, "_overflow_slot": True}}
+                        )
+                        if overflow_only
+                        else exec_request
+                    )
                     (
                         content,
                         prompt_tokens,
                         completion_tokens,
                         first_chunk_ms,
-                    ) = await self._consume_stream_with_budget(exec_request, now_ms)
+                    ) = await self._consume_stream_with_budget(dispatch_request, now_ms)
                 except asyncio.CancelledError:
                     self._active_slots.pop(slot_id, None)
                     pool_alive = (

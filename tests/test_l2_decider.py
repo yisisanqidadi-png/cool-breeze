@@ -1016,3 +1016,305 @@ def test_codex_l2_tight_budget_fallback_trigger_nested_json_and_oversized_int() 
     assert huge_dec.action == ReminderAction.INTERRUPT
 
 
+@pytest.mark.asyncio
+async def test_multi_source_causal_escalation_plus_two_and_entity_isolation() -> None:
+    """Verify >=2 distinct entity-linked external sources escalate +2, while unrelated hits do not."""
+    clock = ManualClock(start_ms=10_000)
+    provider = DeterministicLLMProvider(
+        lambda _req: json.dumps(
+            {
+                "action": "defer_digest",
+                "urgency": 3,
+                "title": "Follow-up",
+                "summary": "Review confirmation requested",
+                "reasoning": "Routine follow-up",
+            }
+        ),
+        clock=clock,
+    )
+
+    # 1. Two distinct external sources sharing `hk-node-02` with max urgency >= 4 -> +2 -> u=5 INTERRUPT!
+    linked_hits = [
+        MemoryHit(
+            episode_id="ep-ws-1",
+            source=EventSource.WORKSPACE,
+            channel_id="ci-runner",
+            timestamp_ms=8_000,
+            summary="hk-node-02 regression check",
+            entities=["hk-node-02"],
+            urgency=3,
+            relevance_score=1.4,
+            is_cross_source=True,
+        ),
+        MemoryHit(
+            episode_id="ep-em-2",
+            source=EventSource.EMAIL,
+            channel_id="ops-inbox",
+            timestamp_ms=9_000,
+            summary="hk-node-02 latency warning",
+            entities=["hk-node-02"],
+            urgency=4,
+            relevance_score=1.8,
+            is_cross_source=True,
+        ),
+    ]
+    wm_linked = StubWorkingMemory(preset_hits=linked_hits)
+    async with PreemptivePool(provider=provider, clock=clock) as pool:
+        decider = L2Decider(pool=pool, clock=clock, working_memory=wm_linked)
+        ep_linked = _make_episode(
+            episode_id="ep-im-3",
+            source=EventSource.IM_GROUP,
+            channel_id="#release-room",
+            merged_text="确认一下 hk-node-02 的发布审批",
+        )
+        out_linked = await decider.decide(ep_linked, focus_state=FocusState.DEEP_WORK)
+
+    assert out_linked.decision.urgency == 5
+    assert out_linked.decision.action == ReminderAction.INTERRUPT
+    assert "multi-source causal escalation +2" in out_linked.decision.reasoning
+
+    # 2. Unrelated UI design email sharing zero entities with `hk-node-02` hits -> NO escalation!
+    wm_unrelated = StubWorkingMemory(preset_hits=linked_hits)
+    async with PreemptivePool(provider=provider, clock=clock) as pool2:
+        decider2 = L2Decider(pool=pool2, clock=clock, working_memory=wm_unrelated)
+        ep_ui = _make_episode(
+            episode_id="ep-ui-1",
+            source=EventSource.EMAIL,
+            channel_id="design-inbox",
+            merged_text="下季度 UI 配色方案评审会议资料已发，请有空审阅回复。",
+        )
+        out_ui = await decider2.decide(ep_ui, focus_state=FocusState.DEEP_WORK)
+
+    assert out_ui.decision.urgency == 3
+    assert out_ui.decision.action == ReminderAction.DEFER_DIGEST
+    assert "escalation" not in out_ui.decision.reasoning
+
+
+@pytest.mark.asyncio
+async def test_codex_sprint2_p1_1_and_p1_2_private_memory_pinning_and_entityless_guard() -> None:
+    """Codex Sprint 2 P1-1 & P1-2: pin sensitive memory hits locally and block entity-less +2 escalation."""
+    from cool_breeze.memory import MemoryStore, WorkingMemory
+
+    clock = ManualClock(start_ms=10_000)
+    provider = DeterministicLLMProvider(
+        lambda _req: json.dumps(
+            {
+                "action": "defer_digest",
+                "urgency": 3,
+                "title": "Follow-up",
+                "summary": "Review requested",
+                "reasoning": "Routine",
+            }
+        ),
+        clock=clock,
+    )
+    store = MemoryStore(":memory:")
+    wm = WorkingMemory(store, clock=clock)
+    try:
+        # P1-1: Record a privacy-sensitive episode in SQLite WorkingMemory
+        priv_ep = _make_episode(
+            episode_id="ep-priv-hr",
+            source=EventSource.EMAIL,
+            channel_id="hr-private",
+            merged_text="Confidential executive compensation review for alpha-ledger",
+            metadata={"privacy_sensitive": True},
+        )
+        wm.record_episode(
+            priv_ep,
+            summary="Confidential compensation memo for alpha-ledger",
+            urgency=3,
+            now_ms=10_000,
+        )
+        await clock.advance_by(5_000)
+
+        # Follow-up non-sensitive episode retrieves the private memory hit -> request MUST be pinned!
+        pub_ep = _make_episode(
+            episode_id="ep-pub-followup",
+            source=EventSource.IM_GROUP,
+            channel_id="#general",
+            merged_text="Any status update on alpha-ledger timeline?",
+            metadata={"privacy_sensitive": False},
+        )
+        hits = wm.retrieve_related(pub_ep, now_ms=clock.now_ms())
+        assert any(h.episode_id == "ep-priv-hr" and h.privacy_sensitive for h in hits)
+
+        async with PreemptivePool(provider=provider, clock=clock) as pool:
+            decider = L2Decider(pool=pool, clock=clock, working_memory=wm)
+            req = decider.build_request(pub_ep, focus_state=FocusState.IDLE, related_hits=hits)
+            assert "Confidential compensation memo" in req.user_prompt
+            assert req.metadata["privacy_sensitive"] is True
+
+            # P1-2: Three unrelated entity-less "Review the ..." messages across 3 sources must NOT
+            # escalate +2 to urgency 5 or interrupt DEEP_WORK.
+            unrelated = [
+                (EventSource.EMAIL, "inbox", "Review the lunch catering options before noon"),
+                (EventSource.WORKSPACE, "notes", "Review the office seating arrangement draft"),
+                (EventSource.IM_GROUP, "#team", "Review the holiday poster color palette"),
+            ]
+            urgencies: list[int] = []
+            for idx, (src, ch, text) in enumerate(unrelated):
+                await clock.advance_by(5_000)
+                ep = _make_episode(
+                    episode_id=f"ep-entless-{idx}",
+                    source=src,
+                    channel_id=ch,
+                    merged_text=text,
+                )
+                out = await decider.decide(ep, focus_state=FocusState.DEEP_WORK)
+                urgencies.append(out.decision.urgency)
+                assert out.decision.action != ReminderAction.INTERRUPT
+
+            assert max(urgencies) <= 3
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_codex_sprint2_r2_transitive_privacy_legacy_migration_and_entity_boundaries(
+    tmp_path,
+) -> None:
+    """Codex Sprint 2 R2 P1-B, P2-1, P2-2: transitive privacy, legacy DB migration, entity boundaries."""
+    import sqlite3
+
+    from cool_breeze.memory import MemoryStore, WorkingMemory
+
+    clock = ManualClock(start_ms=10_000)
+
+    # R2 P2-1: Legacy DB without privacy_sensitive column migrates existing rows conservatively as private
+    legacy_db = tmp_path / "legacy_memory.db"
+    raw_conn = sqlite3.connect(legacy_db)
+    raw_conn.execute(
+        """CREATE TABLE working_episodes (
+            episode_id TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            timestamp_ms INTEGER NOT NULL,
+            summary TEXT NOT NULL,
+            entities_json TEXT NOT NULL,
+            search_tokens TEXT NOT NULL DEFAULT '',
+            topic_fingerprint TEXT NOT NULL,
+            urgency INTEGER NOT NULL
+        )"""
+    )
+    raw_conn.execute(
+        """INSERT INTO working_episodes
+           (episode_id, source, channel_id, timestamp_ms, summary, entities_json, search_tokens, topic_fingerprint, urgency)
+           VALUES ('ep-legacy-1', 'email', 'hr-old', 9000, 'Legacy alpha-vault salary summary', '["alpha-vault"]', 'alpha-vault', 'fp-legacy', 3)"""
+    )
+    raw_conn.commit()
+    raw_conn.close()
+
+    migrated_store = MemoryStore(legacy_db)
+    try:
+        migrated_wm = WorkingMemory(migrated_store, clock=clock)
+        probe_ep = _make_episode(
+            episode_id="ep-probe",
+            source=EventSource.IM_GROUP,
+            channel_id="#general",
+            merged_text="Checking alpha-vault schedule",
+        )
+        migrated_hits = migrated_wm.retrieve_related(probe_ep, now_ms=10_000)
+        assert any(h.episode_id == "ep-legacy-1" and h.privacy_sensitive is True for h in migrated_hits)
+    finally:
+        migrated_store.close()
+
+    # R2 P1-B: 3-episode transitive privacy chain (A private -> B public retrieves A -> C retrieves ONLY B)
+    store = MemoryStore(":memory:")
+    wm = WorkingMemory(store, clock=clock)
+    provider = DeterministicLLMProvider(
+        lambda req: json.dumps(
+            {
+                "action": "defer_digest",
+                "urgency": 3,
+                "title": "Status",
+                "summary": (
+                    "Paraphrased beta-relay secret note from prior HR review"
+                    if "ep-chain-b" in req.request_id
+                    else "Routine update"
+                ),
+                "reasoning": "Routine",
+            }
+        ),
+        clock=clock,
+    )
+    try:
+        ep_a = _make_episode(
+            episode_id="ep-chain-a",
+            source=EventSource.EMAIL,
+            channel_id="hr-private",
+            merged_text="Confidential vault-x99 compensation clause",
+            metadata={"privacy_sensitive": True},
+        )
+        wm.record_episode(
+            ep_a,
+            summary="Confidential vault-x99 compensation clause",
+            urgency=3,
+            now_ms=10_000,
+        )
+        await clock.advance_by(5_000)
+
+        async with PreemptivePool(provider=provider, clock=clock) as pool:
+            decider = L2Decider(pool=pool, clock=clock, working_memory=wm)
+            ep_b = _make_episode(
+                episode_id="ep-chain-b",
+                source=EventSource.IM_GROUP,
+                channel_id="#ops",
+                merged_text="Summarize vault-x99 handoff for beta-relay team",
+                metadata={"privacy_sensitive": False},
+            )
+            await decider.decide(ep_b, focus_state=FocusState.IDLE)
+            assert provider.requests[-1].metadata["privacy_sensitive"] is True
+
+            await clock.advance_by(5_000)
+            ep_c = _make_episode(
+                episode_id="ep-chain-c",
+                source=EventSource.WORKSPACE,
+                channel_id="notes",
+                merged_text="Follow up on beta-relay status",
+                metadata={"privacy_sensitive": False},
+            )
+            c_hits = wm.retrieve_related(ep_c, now_ms=clock.now_ms())
+            assert any(h.episode_id == "ep-chain-b" and h.privacy_sensitive is True for h in c_hits)
+            c_req = decider.build_request(ep_c, focus_state=FocusState.IDLE, related_hits=c_hits)
+            assert c_req.metadata["privacy_sensitive"] is True
+
+            # R2 P2-2: Substring "ci" inside "special" must NOT trigger causal escalation
+            ci_hits = [
+                MemoryHit(
+                    episode_id="ep-ci-1",
+                    source=EventSource.WORKSPACE,
+                    channel_id="ci",
+                    timestamp_ms=12_000,
+                    summary="ci review failed",
+                    entities=["ci"],
+                    urgency=3,
+                    relevance_score=1.5,
+                    is_cross_source=True,
+                ),
+                MemoryHit(
+                    episode_id="ep-ci-2",
+                    source=EventSource.EMAIL,
+                    channel_id="inbox",
+                    timestamp_ms=14_000,
+                    summary="ci review escalation",
+                    entities=["ci"],
+                    urgency=4,
+                    relevance_score=1.8,
+                    is_cross_source=True,
+                ),
+            ]
+            wm_ci = StubWorkingMemory(preset_hits=ci_hits)
+            decider_ci = L2Decider(pool=pool, clock=clock, working_memory=wm_ci)
+            ep_special = _make_episode(
+                episode_id="ep-special-catering",
+                source=EventSource.IM_GROUP,
+                channel_id="#team",
+                merged_text="special review for catering menu",
+            )
+            out_special = await decider_ci.decide(ep_special, focus_state=FocusState.DEEP_WORK)
+            assert out_special.decision.urgency == 3
+            assert out_special.decision.action != ReminderAction.INTERRUPT
+    finally:
+        store.close()
+
+

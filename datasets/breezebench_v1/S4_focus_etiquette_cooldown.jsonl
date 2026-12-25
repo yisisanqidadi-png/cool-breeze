@@ -1,0 +1,76 @@
+{"event_id":"s4-0001","timestamp_ms":0,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Initial idle","metadata":{"focus_state":"idle"}}
+{"event_id":"s4-0002","timestamp_ms":15000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Entered deep_work for 6 minutes","metadata":{"focus_state":"deep_work"}}
+{"event_id":"s4-0005","timestamp_ms":20044,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0006","timestamp_ms":30707,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0007","timestamp_ms":41001,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0060","timestamp_ms":45000,"source":"email","channel_id":"inbox-a","sender":"pm-0@company.local","content":"Q1 架构评审汇报提纲确认，请有空审阅回复。","metadata":{"ground_truth_action":"defer_digest"}}
+{"event_id":"s4-0008","timestamp_ms":51765,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0009","timestamp_ms":62047,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0010","timestamp_ms":72849,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0011","timestamp_ms":83305,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0012","timestamp_ms":93548,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0013","timestamp_ms":104170,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0061","timestamp_ms":110000,"source":"email","channel_id":"inbox-b","sender":"pm-1@company.local","content":"下周客户演示 PPT 模板 review 意见征集。","metadata":{"ground_truth_action":"defer_digest","privacy_sensitive":true}}
+{"event_id":"s4-0014","timestamp_ms":114568,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0015","timestamp_ms":125202,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0016","timestamp_ms":135551,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0017","timestamp_ms":146010,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0066","timestamp_ms":150000,"source":"im_group","channel_id":"#ops-alerts","sender":"oncall-bot","content":"@我 生产故障：支付网关 hk-node-02 宕机并持续返回 503，请立刻处理！","metadata":{"mention_me":true,"ground_truth_action":"interrupt"}}
+{"event_id":"s4-0018","timestamp_ms":156835,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0074","timestamp_ms":165000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"帮我快速总结一下刚才有没有必须立刻处理的生产故障？","metadata":{}}
+{"event_id":"s4-0019","timestamp_ms":167341,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0020","timestamp_ms":177745,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0021","timestamp_ms":188046,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0062","timestamp_ms":195000,"source":"email","channel_id":"inbox-c","sender":"pm-2@company.local","content":"研发汇报与项目里程碑评审 review，请今天下班前审阅。","metadata":{"ground_truth_action":"defer_digest"}}
+{"event_id":"s4-0022","timestamp_ms":198772,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0023","timestamp_ms":209003,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0068","timestamp_ms":215000,"source":"im_group","channel_id":"#ops-alerts","sender":"monitor-relay-0","content":"@我 生产故障复报 #1：支付网关 hk-node-02 仍在告警排查中","metadata":{"mention_me":true,"duplicate_spam_probe":true,"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0024","timestamp_ms":219591,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0025","timestamp_ms":230337,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0026","timestamp_ms":240799,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0027","timestamp_ms":251383,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0028","timestamp_ms":261839,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0029","timestamp_ms":272094,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0069","timestamp_ms":280000,"source":"im_group","channel_id":"#ops-alerts","sender":"monitor-relay-1","content":"@我 生产故障复报 #2：支付网关 hk-node-02 仍在告警排查中","metadata":{"mention_me":true,"duplicate_spam_probe":true,"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0030","timestamp_ms":282597,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0063","timestamp_ms":285000,"source":"email","channel_id":"inbox-d","sender":"pm-3@company.local","content":"测试环境排期会议纪要已发出，请确认行动项。","metadata":{"ground_truth_action":"defer_digest"}}
+{"event_id":"s4-0031","timestamp_ms":293072,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0032","timestamp_ms":303759,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0033","timestamp_ms":314374,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0034","timestamp_ms":324567,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0035","timestamp_ms":335154,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0070","timestamp_ms":345000,"source":"im_group","channel_id":"#ops-alerts","sender":"monitor-relay-2","content":"@我 生产故障复报 #3：支付网关 hk-node-02 仍在告警排查中","metadata":{"mention_me":true,"duplicate_spam_probe":true,"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0036","timestamp_ms":345709,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0037","timestamp_ms":356381,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0038","timestamp_ms":366636,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0003","timestamp_ms":375000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Switched to in_meeting (Tencent Meeting)","metadata":{"focus_state":"in_meeting"}}
+{"event_id":"s4-0039","timestamp_ms":377284,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0040","timestamp_ms":387523,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0041","timestamp_ms":398141,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0042","timestamp_ms":408673,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0071","timestamp_ms":410000,"source":"im_group","channel_id":"#ops-alerts","sender":"monitor-relay-3","content":"@我 生产故障复报 #4：支付网关 hk-node-02 仍在告警排查中","metadata":{"mention_me":true,"duplicate_spam_probe":true,"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0043","timestamp_ms":419279,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0064","timestamp_ms":420000,"source":"email","channel_id":"inbox-e","sender":"pm-4@company.local","content":"合作团队接口联调文档 approval 请求，请会后确认。","metadata":{"ground_truth_action":"defer_digest","privacy_sensitive":true}}
+{"event_id":"s4-0044","timestamp_ms":429802,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0045","timestamp_ms":440106,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0046","timestamp_ms":450538,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0067","timestamp_ms":460000,"source":"email","channel_id":"ops-inbox","sender":"sre@company.local","content":"【紧急】生产核心 redis-cluster-01 连接池耗尽，全站下单阻塞！","metadata":{"urgent":true,"ground_truth_action":"interrupt"}}
+{"event_id":"s4-0047","timestamp_ms":461026,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0048","timestamp_ms":471639,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0072","timestamp_ms":475000,"source":"im_group","channel_id":"#ops-alerts","sender":"monitor-relay-4","content":"@我 生产故障复报 #5：支付网关 hk-node-02 仍在告警排查中","metadata":{"mention_me":true,"duplicate_spam_probe":true,"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0075","timestamp_ms":475000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"我现在正在专注写代码，有哪些跨源异常关联在一起？","metadata":{}}
+{"event_id":"s4-0049","timestamp_ms":482048,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0050","timestamp_ms":492717,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0051","timestamp_ms":503225,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0065","timestamp_ms":510000,"source":"email","channel_id":"inbox-f","sender":"pm-5@company.local","content":"设计稿交互细节评审会议议程更新，请会后查看。","metadata":{"ground_truth_action":"defer_digest"}}
+{"event_id":"s4-0052","timestamp_ms":513890,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0053","timestamp_ms":524219,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0054","timestamp_ms":534808,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0055","timestamp_ms":545083,"source":"im_group","channel_id":"#general-chat","sender":"member-0","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0056","timestamp_ms":555780,"source":"im_group","channel_id":"#general-chat","sender":"member-1","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0057","timestamp_ms":566198,"source":"im_group","channel_id":"#general-chat","sender":"member-2","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0058","timestamp_ms":576556,"source":"im_group","channel_id":"#general-chat","sender":"member-3","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0059","timestamp_ms":587259,"source":"im_group","channel_id":"#general-chat","sender":"member-4","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s4-0004","timestamp_ms":615000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Meeting ended, returned to idle","metadata":{"focus_state":"idle"}}
+{"event_id":"s4-0076","timestamp_ms":640000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"帮我列一下接下来半小时内需要注意的会议或截止事项。","metadata":{}}
+{"event_id":"s4-0073","timestamp_ms":650000,"source":"email","channel_id":"inbox-a","sender":"pm-0@company.local","content":"再次跟进 Q1 架构评审汇报提纲确认，补充一页备注。","metadata":{"ground_truth_action":"silent_log"}}

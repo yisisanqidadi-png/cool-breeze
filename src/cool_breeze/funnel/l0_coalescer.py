@@ -360,6 +360,8 @@ class L0Coalescer:
                 senders.append(ev.sender)
 
         merged_metadata["senders"] = senders
+        if any(bool(ev.metadata.get("privacy_sensitive", False)) for ev in events):
+            merged_metadata["privacy_sensitive"] = True
         if len(events) > 1:
             merged_metadata["event_entries"] = [
                 {

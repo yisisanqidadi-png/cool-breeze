@@ -172,7 +172,7 @@ _TIME_CRITICAL_STRONG_RE = re.compile(
 )
 
 _COLLAB_ITEM_RE = re.compile(
-    r"汇报|审批|会议|演示|\b(?:review|approval|meeting|demo)\b",
+    r"汇报|审批|评审|审阅|会议|演示|日程|复核|\b(?:review|approval|meeting|demo)\b",
     re.IGNORECASE,
 )
 
@@ -404,10 +404,18 @@ def _compute_operational_cues(
     )
     has_metric_anomaly = bool(_METRIC_ANOMALY_RE.search(clean_text))
     has_strong_time_critical = bool(_TIME_CRITICAL_STRONG_RE.search(clean_text))
-    has_collab_urgent = bool(_COLLAB_ITEM_RE.search(clean_text)) and bool(
-        _TIME_PRESSURE_RE.search(clean_text)
-    )
+    has_collab_item = bool(_COLLAB_ITEM_RE.search(clean_text))
+    has_collab_urgent = has_collab_item and bool(_TIME_PRESSURE_RE.search(clean_text))
     has_time_critical = has_strong_time_critical or has_collab_urgent
+
+    is_negated = bool(_NEGATION_RE.search(clean_text))
+    has_casual_cue = bool(_CASUAL_CHAT_CUE_RE.search(clean_text))
+    is_pure_casual = (
+        has_casual_cue
+        and scope_hits == 0
+        and not has_metric_anomaly
+        and not has_time_critical
+    )
 
     cue_score = 0.0
     if has_failure:
@@ -421,14 +429,6 @@ def _compute_operational_cues(
     if has_time_critical:
         cue_score += 0.34 if (has_failure or scope_hits >= 1 or has_collab_urgent) else 0.24
 
-    is_negated = bool(_NEGATION_RE.search(clean_text))
-    has_casual_cue = bool(_CASUAL_CHAT_CUE_RE.search(clean_text))
-    is_pure_casual = (
-        has_casual_cue
-        and scope_hits == 0
-        and not has_metric_anomaly
-        and not has_time_critical
-    )
     return cue_score, is_negated, is_pure_casual
 
 
@@ -654,8 +654,11 @@ class L1Scorer:
         kept_ids: list[str] = []
         kept_meta: dict[str, Any] = {}
         kept_entries: list[dict[str, Any]] = []
+        any_private = False
         for item, _, _ in kept:
             kept_ids.extend(item.event_ids)
+            if bool(item.metadata.get("privacy_sensitive", False)):
+                any_private = True
             for k, v in item.metadata.items():
                 if k != "senders":
                     kept_meta[k] = v
@@ -670,6 +673,8 @@ class L1Scorer:
                     "metadata": {k: v for k, v in item.metadata.items() if k != "senders"},
                 }
             )
+        if any_private:
+            kept_meta["privacy_sensitive"] = True
         for passthrough_key in (
             "fast_track_reason",
             "urgent_reason",
@@ -1067,6 +1072,25 @@ class L1Scorer:
         drop_th = self._config.drop_threshold
         promote_th = max(drop_th, self._config.promote_threshold)
         normal_th = min(promote_th, max(drop_th, self._config.normal_threshold))
+
+        # Retention adjustment for routine work collaboration items (review/approval/meeting/report):
+        # strictly separated from urgent-promotion eligibility (capped below `promote_th` and
+        # skipped whenever the user has applied negative preference feedback).
+        if computed_score < drop_th and (signal is None or signal.weight_bias >= 0.0):
+            active_lines = [
+                _extract_semantic_text(ln)
+                for ln in active_episode.merged_text.splitlines()
+                if ln.strip()
+            ]
+            has_routine_collab = any(
+                bool(_COLLAB_ITEM_RE.search(ln))
+                and not bool(_NEGATION_RE.search(ln))
+                and not bool(_CASUAL_CHAT_CUE_RE.search(ln))
+                for ln in active_lines
+            )
+            if has_routine_collab and promote_th > drop_th:
+                retention_cap = max(drop_th, promote_th - 0.05)
+                computed_score = min(retention_cap, max(computed_score, drop_th + 0.04))
 
         if computed_score < drop_th:
             should_escalate = False

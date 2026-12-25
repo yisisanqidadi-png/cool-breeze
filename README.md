@@ -24,12 +24,13 @@
 2. **Windows 本地自用闭环模式（Windows Self-Use Closed Loop）**：  
    通过可插拔 `EventSourceAdapter` 与 `NotifierSink`，对接本地文件/Git 监控、Windows 前台专注度感知与本地 OpenAI-Compatible 推理端点（Ollama / llama.cpp Vulkan），并在 Sprint 1–3 逐步完善 FastAPI + WebSocket 实时看板与「有用 / 延后 / 降权」用户反馈闭环。
 
-### 版本演进诚实说明（Sprint 0 v0.1 原型 → Sprint 1 v0.2 全漏斗与记忆闭环）
+### 版本演进诚实说明（Sprint 0 v0.1 → Sprint 1 v0.2 → Sprint 2 v0.3 `BreezeBench-v1`）
 
-- **已完成（Sprint 0 v0.1 + Sprint 1 v0.2 Full Local Cascade）**：  
-  `EventBus` + `L0Coalescer`（CPU 0-Token 去噪/去重/硬规则快通/滑窗聚合 + L1 隐蔽急事早冲刷钩子）+ `L1Scorer`（`< 1ms` CPU/NPU 零显存争抢四分量语义初筛与隐蔽急事提权，可插拔 `EmbeddingBackend`）+ `MemoryStore`/`WorkingMemory`/`PreferenceEngine`（SQLite WAL + FTS5 CJK 二元分词跨源记忆、主题冷却穿透、反馈降权自适应与专注态延后原子冲刷/失败回滚）+ `L2Decider`（尾部保真跨源 Prompt、多对象鲁棒 JSON 解析、推理后实时专注态重检）+ `AdaptivePriorityQueue` & `PreemptivePool`（四级优先级 + 流式协作抢占 + 防饥饿提权 + 队列内合并控制 + Token 预算背压与 `shed` 区分）+ `ThrottledSimProvider` / `OpenAICompatProvider`。可在 [scripts/demo_burst_preemption.py](scripts/demo_burst_preemption.py) 中运行 **`B0 Naive FIFO`**、**`B2 No-Preempt`**、**`B3-v0.1 (L0)`** 与 **`B3-v0.2 (Full)`** 四路统一口径对比。
-- **后续里程碑（Sprint 2–3）**：  
-  在 v0.2 全漏斗与记忆闭环基础上，构建 5 场景回放基准 **`BreezeBench-v1`** 与全量消融（Sprint 2），并交付 FastAPI + WebSocket 实时抢占甘特看板与 Windows 原生通知闭环（Sprint 3）。
+- **已完成（Sprint 0 v0.1 + Sprint 1 v0.2 + Sprint 2 v0.3 `BreezeBench-v1`）**：  
+  - **全漏斗与低并发抢占内核（v0.2）**：`EventBus` + `L0Coalescer`（CPU 0-Token 去噪/去重/硬规则快通/滑窗聚合 + L1 隐蔽急事早冲刷）+ `L1Scorer`（`< 1ms` CPU/NPU 零显存争抢四分量语义初筛与隐蔽急事提权，可插拔 `EmbeddingBackend`）+ `MemoryStore`/`WorkingMemory`/`PreferenceEngine`（SQLite WAL + FTS5 CJK 二元分词跨源记忆与敏感标记透传、主题冷却穿透、反馈降权自适应与专注态延后原子冲刷/失败回滚）+ `L2Decider`（尾部保真跨源 Prompt、实体锚定多源因果升级、多对象鲁棒 JSON 解析、推理后实时专注态重检）+ `AdaptivePriorityQueue` & `PreemptivePool`（四级优先级 + 流式协作抢占 + 端云本地槽位分区防优先级反转 + 防饥饿提权 + Token 预算背压与 `shed` 区分）+ `ThrottledSimProvider` / `OpenAICompatProvider`。
+  - **多场景全量消融基准 `BreezeBench-v1`（v0.3）**：内置 5 大标准高频压力场景（`S1` 突发水群风暴 70 msgs/min、`S2` 跨源因果升级、`S3` 前后台抢占、`S4` 专注态礼仪与冷却防骚扰、`S5` 投递后闭环反馈自适应）与 6 路统一口径基线（`B0 Naive FIFO`、`B1 Fixed-Window`、`B2a No Preempt`、`B2b No L1`、主推纯本地 **`B3 Cool Breeze`** 及可选端云溢流对照 **`B4 Hybrid Spillover`**），支持一键导出确定性 JSONL 轨迹与 Markdown/JSON 消融报告（详见 [docs/BREEZEBENCH_V1_REPORT.md](docs/BREEZEBENCH_V1_REPORT.md)）。
+- **后续里程碑（2B-Lite 语义消融 & Sprint 3 自用闭环）**：  
+  在 `BreezeBench-v1` 基础上拓展可选 `[neural]` 轻量本地 Embedding 后端（OpenVINO Intel AI Boost NPU / CPU ONNX INT8 `bge-small-zh-v1.5`）完成词法 vs 神经 L1 消融；随后在 Sprint 3 交付只读本地适配器（Watchdog 文件监控 + Windows 前台专注度感知 + 脱敏 JSONL 录制）及双模式 FastAPI + WebSocket 实时抢占甘特看板（本地自用 + 魔搭创空间交互演示）。
 
 ---
 
@@ -135,6 +136,21 @@ Cool Breeze 针对主流消费级 AI PC 的**端侧异构零争抢**协同而设
 | L2 礼仪路由（打断 / 延后 / 静默） | `—` | `—` | `—` | **`10 / 3 / 20`** | 专注态延后汇总 + 摘要投递冷却入库 |
 | 流式协作抢占次数（取消开销） | `0` | `0` | `20` (`3,672` tok) | **`6` (`1,951` tok)** | L1 减负后无效抢占下降 70% |
 
+#### C. `BreezeBench-v1` 五场景 × 六基线全量消融（Sprint 2 已验证 · Arc 130T 校准速度 `concurrency = 1`）
+
+完整 30 组消融数据与分场景拆解见 [docs/BREEZEBENCH_V1_REPORT.md](docs/BREEZEBENCH_V1_REPORT.md)，确定性复现轨迹见 [datasets/breezebench_v1/](datasets/breezebench_v1/)：
+
+| 基线配置（S1–S5 微平均汇总） | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | 专注误打断率 FIR | P0 端到端 P95 | GT 急事 P95 | 抢占次 | 云溢流 / 隐私泄漏 |
+| :--- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | :---: |
+| B0 Naive FIFO | `633` | `124,331` | `0.75 / 0.88 / 0.81` | `0.9%` | `590,495.0 ms` | `727,974.0 ms` | `0` | `0.0% / 0` |
+| B1 Fixed-Window (15s) | `322 (-49.1%)` | `67,661 (-45.6%)` | `0.75 / 0.88 / 0.81` | `0.9%` | `56,656.0 ms` | `72,808.0 ms` | `0` | `0.0% / 0` |
+| B2a Ablation (No Preempt) | `109 (-82.8%)` | `33,383 (-73.2%)` | `1.00 / 1.00 / 1.00` | `0.0%` | `5,817.0 ms` | `7,592.0 ms` | `0` | `0.0% / 0` |
+| B2b Ablation (No L1) | `272 (-57.0%)` | `78,722 (-36.7%)` | `0.89 / 1.00 / 0.94` | `0.0%` | `2,651.0 ms` | `44,004.0 ms` | `19` | `0.0% / 0` |
+| **B3 Cool Breeze (Full Local)** | **`122 (-80.7%)`** | **`37,476 (-69.9%)`** | **`1.00 / 1.00 / 1.00`** | **`0.0%`** | **`2,651.0 ms`** | **`4,487.0 ms`** | **`13`** | **`0.0% / 0`** |
+| B4 Hybrid Spillover (Opt) | `114 (-82.0%)` | `34,687 (-72.1%)` | `1.00 / 1.00 / 1.00` | `0.0%` | `2,651.0 ms` | `4,487.0 ms` | `5` | `9.7% / 0` |
+
+- **核心消融结论**：主推纯本地 **`B3 Cool Breeze`** 相比 `B0` 压缩 **80.7%** LLM 调用、节省 **69.9%** Token，前台 `P0` P95 提速 **222.7×**（相比 `B2a 无抢占` 纯抢占收益 **2.19×**），全量急事 P95 相比 `B2b 无 L1` 快 **9.8×**，5 大场景均实现 **`F1 = 1.00`、`FIR = 0.0%`、100% 延后召回与 0 重复刷屏**；可选端云扩展基线 **`B4 Hybrid Spillover`** 将 9.7% 纯公共高峰负载溢出至云端，同时通过工作记忆传递隐私污点标记与本地槽位分区实现 **0 隐私泄漏**、0 优先级反转且本地并发严格不超过 `1`。
+
 ---
 
 ## 4. 快速开始（Quickstart）
@@ -160,7 +176,10 @@ uv run python scripts/demo_burst_preemption.py
 # 或通过 CLI 指定数据集 / 回放配置运行对比实验
 uv run cool-breeze-demo --dataset datasets/mini_burst_preemption.jsonl --config configs/replay_sim.yaml
 
-# 4. 在真实本地模型（llama.cpp Vulkan / Ollama）上复现单槽位抢占压测
+# 4. 运行 Sprint 2 `BreezeBench-v1` 五场景 × 六基线全量消融（支持一键导出轨迹与报告）
+uv run python scripts/run_breezebench.py --export-datasets datasets/breezebench_v1 --output-md docs/BREEZEBENCH_V1_REPORT.md
+
+# 5. 在真实本地模型（llama.cpp Vulkan / Ollama）上复现单槽位抢占与全漏斗压测
 uv run python scripts/verify_live_preemption.py --base-url http://127.0.0.1:8080/v1
 ```
 
@@ -175,14 +194,17 @@ cool-breeze/
 ├── pyproject.toml                   # uv / ruff / pytest 项目配置
 ├── README.md                        # 中英双语开源说明与快速上手
 ├── docs/
-│   └── ARCHITECTURE.md              # 详细架构、漏斗公式、抢占时序与评测方法论
+│   ├── ARCHITECTURE.md              # 详细架构、漏斗公式、抢占时序与评测方法论
+│   └── BREEZEBENCH_V1_REPORT.md     # BreezeBench-v1 五场景 × 六基线全量消融报告
 ├── configs/
 │   ├── local_ai_pc_225h.yaml        # Intel Core Ultra 5 225H + Arc 130T Vulkan 配置
 │   └── replay_sim.yaml              # 确定性离散回放仿真配置
 ├── datasets/
-│   └── mini_burst_preemption.jsonl  # Sprint 0 520 条高频突发与前后台抢占迷你验证集
+│   ├── mini_burst_preemption.jsonl  # Sprint 0/1 520 条高频突发与前后台抢占迷你验证集
+│   └── breezebench_v1/              # Sprint 2 S1-S5 标准压力场景 JSONL 轨迹与反馈边车
 ├── scripts/
 │   ├── demo_burst_preemption.py     # Sprint 1 v0.2 四路对比演示脚本
+│   ├── run_breezebench.py           # Sprint 2 BreezeBench-v1 五场景全量消融 CLI
 │   └── verify_live_preemption.py    # Arc 130T / Ollama 真机单槽位抢占与联调压测脚本
 ├── src/cool_breeze/
 │   ├── core/                        # schemas.py, memory_types.py, clock.py, bus.py, runtime.py
@@ -190,10 +212,10 @@ cool-breeze/
 │   ├── scheduler/                   # priority_queue.py, preemptive_pool.py
 │   ├── memory/                      # store.py, working_memory.py, preference.py (SQLite WAL+FTS5)
 │   ├── llm/                         # base.py, openai_compat.py, sim_provider.py
-│   ├── adapters/                    # 自用外部信号源与通知适配器 (Sprint 2-3)
-│   ├── eval/                        # BreezeBench-v1 评测与基线对比 (Sprint 2)
-│   └── web/                         # FastAPI + WebSocket 可观测看板 (Sprint 3)
-└── tests/                           # 单元测试、竞态抢占、记忆持久化与 Sprint 1 E2E 回归测试
+│   ├── eval/                        # BreezeBench-v1 评测指标、场景生成、基线与报告导出 (v0.3已实现)
+│   ├── adapters/                    # 自用外部信号源与通知适配器 (Sprint 3)
+│   └── web/                         # FastAPI + WebSocket 双模式可观测看板 (Sprint 3)
+└── tests/                           # 单元测试、竞态抢占、记忆持久化与 BreezeBench 回归测试 (215 passed)
 ```
 
 ---
@@ -204,8 +226,8 @@ cool-breeze/
 | :--- | :--- | :--- |
 | **Sprint 0（立项原型 · 已完成）** | 2026/12/23 – 2027/01/10 | 冻结 Pydantic 核心契约与 Clock 抽象；打通 `EventBus` + `L0Coalescer` + `PreemptivePool` 流式抢占；完成 `ThrottledSimProvider` / `OpenAICompatProvider` 与 520 条 `mini_burst_preemption.jsonl` 三路对比 Demo |
 | **Sprint 1（异构漏斗与记忆 · 已完成）** | 2027/01/11 – 2027/02/05 | 落地 L1 四分量 CPU/NPU 轻量语义初筛、SQLite WAL/FTS5 双层记忆与反馈降权、L2 跨源决策与专注态延后回滚机制、四路 Arc 130T 校准回放验证与全套 P1 加固回归测试 |
-| **Sprint 2（基准与消融评测）** | 2027/02/06 – 2027/02/22 | 构建并开源 5 场景回放基准 **`BreezeBench-v1`**，完成 `B0`–`B3`（及端云溢出 `B4`）全量消融与真机实测报告 |
-| **Sprint 3（自用闭环与交付）** | 2027/02/23 – 2027/03 上旬 | 交付 FastAPI + WebSocket 实时抢占甘特看板、Windows 原生通知闭环与多源实战演示，完成 GitHub 与魔搭双向终版开源 |
+| **Sprint 2（基准与消融评测 · 已完成）** | 2027/02/06 – 2027/02/22 | 构建并开源 5 场景回放基准 **`BreezeBench-v1`**（`S1`–`S5` + 反馈边车），完成 `B0`/`B1`/`B2a`/`B2b`/`B3`/`B4` 全量消融、隐私传递污点隔离与 215 项回归测试 |
+| **Sprint 3（NPU 消融、自用闭环与双模式看板）** | 2027/02/23 – 2027/03 上旬 | 拓展可选 `[neural]` 轻量 Embedding（OpenVINO NPU / ONNX CPU）完成 L1 词法 vs 神经消融；落地 Watchdog + Windows 前台专注度只读适配器与脱敏 JSONL 录制；交付双模式 FastAPI + WebSocket 实时抢占甘特看板（本地自用 + 魔搭创空间演示），完成 GitHub 与魔搭双向终版开源 |
 
 ---
 

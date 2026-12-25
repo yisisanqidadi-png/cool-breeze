@@ -548,6 +548,9 @@ class L2Decider:
             else self._config.bg_sim_output_tokens
         )
 
+        has_sensitive_memory = bool(memory_section) and any(
+            hit.privacy_sensitive for hit in hits
+        )
         return LLMRequest(
             request_id=f"l2-{episode.episode_id}-{self._request_seq}",
             priority=episode.priority,
@@ -564,6 +567,10 @@ class L2Decider:
                 "has_cross_source_memory": has_cross_source,
                 "sim_output_tokens": sim_output_tokens,
                 "allow_coalesce": False,
+                "privacy_sensitive": (
+                    bool(episode.metadata.get("privacy_sensitive", False))
+                    or has_sensitive_memory
+                ),
             },
         )
 
@@ -626,14 +633,54 @@ class L2Decider:
         urgency = parsed_decision.urgency
         reasoning = parsed_decision.reasoning
 
-        has_cross_source_high = any(hit.is_cross_source and hit.urgency >= 3 for hit in hits)
+        ep_entities: set[str] = set()
+        if self._working_memory is not None:
+            ep_entities = {
+                e.strip().lower()
+                for e in self._working_memory.extract_entities(
+                    episode.merged_text,
+                    episode.metadata,
+                )
+                if e.strip()
+            }
+        ep_text_folded = episode.merged_text.casefold()
+
+        def _entity_matches_text(ent: str) -> bool:
+            if any(ch.isascii() and (ch.isalnum() or ch == "_") for ch in ent):
+                return (
+                    re.search(
+                        rf"(?<![a-z0-9_]){re.escape(ent)}(?![a-z0-9_])",
+                        ep_text_folded,
+                    )
+                    is not None
+                )
+            return len(ent) >= 2 and ent in ep_text_folded
+
+        def _is_causally_linked(hit: MemoryHit) -> bool:
+            if not hit.is_cross_source or hit.urgency < 3:
+                return False
+            hit_entities = {e.strip().lower() for e in hit.entities if e.strip()}
+            if not hit_entities:
+                # Require positive entity evidence so ordinary lexical matches cannot escalate.
+                return False
+            if ep_entities:
+                return bool(ep_entities & hit_entities)
+            return any(_entity_matches_text(ent) for ent in hit_entities)
+
+        cross_source_high_hits = [hit for hit in hits if _is_causally_linked(hit)]
         if (
             self._config.enable_cross_source_escalation_hint
-            and has_cross_source_high
+            and cross_source_high_hits
             and 3 <= urgency < 5
         ):
-            urgency = min(5, urgency + 1)
-            reasoning = f"{reasoning} [cross-source escalation +1]".strip()
+            distinct_ext_sources = {hit.source for hit in cross_source_high_hits}
+            max_hit_urgency = max(hit.urgency for hit in cross_source_high_hits)
+            if len(distinct_ext_sources) >= 2 and max_hit_urgency >= 4:
+                urgency = min(5, urgency + 2)
+                reasoning = f"{reasoning} [multi-source causal escalation +2]".strip()
+            else:
+                urgency = min(5, urgency + 1)
+                reasoning = f"{reasoning} [cross-source escalation +1]".strip()
 
         cooldown: CooldownResult | None = None
         if self._working_memory is not None:
@@ -689,8 +736,17 @@ class L2Decider:
         )
 
         if self._working_memory is not None:
+            effective_private = bool(request.metadata.get("privacy_sensitive", False))
+            recorded_episode = (
+                episode.model_copy(
+                    update={"metadata": {**episode.metadata, "privacy_sensitive": True}}
+                )
+                if effective_private
+                and not bool(episode.metadata.get("privacy_sensitive", False))
+                else episode
+            )
             self._working_memory.record_episode(
-                episode,
+                recorded_episode,
                 summary=final_decision.summary,
                 urgency=final_decision.urgency,
                 now_ms=now_ms,

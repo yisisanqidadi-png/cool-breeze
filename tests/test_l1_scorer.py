@@ -825,3 +825,118 @@ def test_standalone_multiline_early_flush_retains_newlines_for_rescoring() -> No
     assert res.episode.priority == Priority.P1_URGENT
 
 
+def test_codex_sprint2_p2_1_constituent_filtering_preserves_privacy_flag() -> None:
+    """Codex Sprint 2 P2-1: stripping suppressed constituents must preserve privacy_sensitive=True."""
+
+    class TopicMetaWorkingMemory(StubWorkingMemory):
+        def topic_fingerprint(self, episode: EventEpisode) -> str:
+            topic = episode.metadata.get("topic")
+            if isinstance(topic, str) and topic.strip():
+                return f"topic:{topic.strip().lower()}"
+            return f"topic:{episode.source.value}:{episode.channel_id}"
+
+    wm = TopicMetaWorkingMemory()
+    pref = StubPreferenceEngine()
+    pref.set_signal(
+        PreferenceSignal(
+            source=EventSource.IM_GROUP,
+            channel_id="#shared",
+            topic_key="topic:noisy",
+            suppress_count=2,
+            consecutive_suppress=2,
+            auto_suppressed=True,
+        )
+    )
+    scorer = L1Scorer(working_memory=wm, preference_engine=pref)
+    coalescer = L0Coalescer(config=L0Config(window_max_events=3))
+
+    assert coalescer.ingest(
+        RawEvent(
+            event_id="p-1",
+            timestamp_ms=1_000,
+            source=EventSource.IM_GROUP,
+            channel_id="#shared",
+            sender="bot",
+            content="noisy bot update",
+            metadata={"topic": "noisy"},
+        )
+    ) == []
+    assert coalescer.ingest(
+        RawEvent(
+            event_id="p-2",
+            timestamp_ms=2_000,
+            source=EventSource.IM_GROUP,
+            channel_id="#shared",
+            sender="hr",
+            content="confidential salary review memo",
+            metadata={"topic": "hr-review", "privacy_sensitive": True},
+        )
+    ) == []
+    eps = coalescer.ingest(
+        RawEvent(
+            event_id="p-3",
+            timestamp_ms=3_000,
+            source=EventSource.IM_GROUP,
+            channel_id="#shared",
+            sender="pm",
+            content="public schedule note",
+            metadata={"topic": "schedule", "privacy_sensitive": False},
+        )
+    )
+    assert len(eps) == 1
+    res = scorer.score(eps[0])
+    assert res.episode.event_ids == ["p-2", "p-3"]
+    assert "confidential salary review memo" in res.episode.merged_text
+    assert res.episode.metadata.get("privacy_sensitive") is True
+
+
+def test_codex_sprint2_p2_5_routine_collab_stays_below_urgent_promotion() -> None:
+    """Codex Sprint 2 P2-5: routine collaboration retention floor never promotes to P1_URGENT."""
+    cfg = L1Config(drop_threshold=0.34, normal_threshold=0.45, promote_threshold=0.62)
+    scorer = L1Scorer(config=cfg)
+
+    for text in (
+        "发布审批：请本周内确认 v0.3 发布说明文档",
+        "下季度 UI 配色方案评审会议资料已发，请有空审阅回复。",
+    ):
+        raw = RawEvent(
+            event_id="collab-1",
+            timestamp_ms=10_000,
+            source=EventSource.EMAIL,
+            channel_id="work-inbox",
+            sender="pm@company.local",
+            content=text,
+        )
+        assert scorer.is_subtle_urgent_event(raw) is False
+        ep = _make_episode(text, source=EventSource.EMAIL, channel_id="work-inbox")
+        res = scorer.score(ep)
+        assert res.should_escalate is True
+        assert res.promoted is False
+        assert res.score < cfg.promote_threshold
+        assert res.episode.priority != Priority.P1_URGENT
+
+    # When negative preference bias is present, routine retention floor does not override drop.
+    wm = StubWorkingMemory(topic_prefix="topic")
+    pref = StubPreferenceEngine()
+    neg_ep = _make_episode(
+        "例行会议审阅提醒",
+        source=EventSource.IM_GROUP,
+        channel_id="#general",
+    ).model_copy(update={"metadata": {"topic": "routine-review"}})
+    pref.set_signal(
+        PreferenceSignal(
+            source=EventSource.IM_GROUP,
+            channel_id="#general",
+            topic_key=wm.topic_fingerprint(neg_ep),
+            weight_bias=-0.30,
+            suppress_count=1,
+            consecutive_suppress=1,
+            auto_suppressed=False,
+        )
+    )
+    neg_scorer = L1Scorer(config=cfg, working_memory=wm, preference_engine=pref)
+    neg_res = neg_scorer.score(neg_ep)
+    assert neg_res.should_escalate is False
+    assert neg_res.dropped_reason == "below_drop_threshold"
+
+

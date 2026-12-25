@@ -1182,3 +1182,67 @@ async def test_compaction_preserves_l2_event_section_over_historical_memory() ->
     assert "[EVENT]\n" in sent_prompt
     assert "quarterly documentation checklist" in sent_prompt
     assert "P0 production outage 503" not in sent_prompt
+
+
+async def test_codex_sprint2_p2_2_coalescing_and_runtime_preserve_privacy_sensitivity() -> None:
+    """Codex Sprint 2 P2-2: merged scheduler items keep privacy_sensitive=True and runtime opts out."""
+    from cool_breeze.core import EventEpisode, build_llm_request_for_episode
+
+    clock = ManualClock(start_ms=0)
+    provider = MockStreamingProvider(clock, ttft_ms=100, chunk_interval_ms=50, default_chunks=3)
+    cfg = SchedulerConfig(max_concurrency=1, coalesce_high_watermark=2)
+
+    async with PreemptivePool(provider, clock, cfg) as pool:
+        blocker = asyncio.create_task(
+            pool.submit(_make_req("p1-hold", Priority.P1_URGENT, channel_id="#ops", mock_chunks=4))
+        )
+        await _flush_loop_turns()
+        await clock.advance_by(120)
+
+        pub_req = _make_req(
+            "p3-pub",
+            Priority.P3_DIGEST,
+            user_prompt="public status ping",
+            source=EventSource.IM_GROUP,
+            channel_id="#mix",
+        )
+        pub_req.metadata["privacy_sensitive"] = False
+        priv_req = _make_req(
+            "p3-priv",
+            Priority.P3_DIGEST,
+            user_prompt="private HR confidential details",
+            source=EventSource.IM_GROUP,
+            channel_id="#mix",
+        )
+        priv_req.metadata["privacy_sensitive"] = True
+
+        t_pub = asyncio.create_task(pool.submit(pub_req))
+        t_priv = asyncio.create_task(pool.submit(priv_req))
+        await _flush_loop_turns()
+        await clock.advance_by(2_000)
+
+        _ = await blocker
+        await asyncio.gather(t_pub, t_priv)
+        assert len(provider.started_requests) == 2
+        merged_req = provider.started_requests[1]
+        assert "private HR confidential details" in merged_req.user_prompt
+        assert merged_req.metadata.get("privacy_sensitive") is True
+
+    # Runtime helper disables scheduler coalescing on sensitive episodes
+    from cool_breeze.core import FocusState
+
+    priv_ep = EventEpisode(
+        episode_id="ep-priv-rt",
+        source=EventSource.EMAIL,
+        channel_id="hr",
+        window_start_ms=1_000,
+        window_end_ms=1_000,
+        event_ids=["ev-1"],
+        merged_text="confidential payroll update",
+        raw_count=1,
+        priority=Priority.P2_NORMAL,
+        metadata={"privacy_sensitive": True},
+    )
+    rt_req = build_llm_request_for_episode(priv_ep, focus_state=FocusState.IDLE)
+    assert rt_req.metadata.get("privacy_sensitive") is True
+    assert rt_req.metadata.get("allow_coalesce") is False

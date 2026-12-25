@@ -309,24 +309,29 @@ stateDiagram-v2
 - **`B3_v01_l0_only`（v0.1 内核）**：开启完整 L0 信号聚合与流式协作抢占（无 L1/记忆）；
 - **`B3_v02_full_cascade`（Sprint 1 v0.2 全漏斗）**：开启 L0 + L1 四分量 CPU/NPU 语义初筛 + SQLite WAL/FTS5 工作记忆与偏好冷却 + L2 跨源决策与流式抢占。
 
-### 6.2 Sprint 2 `BreezeBench-v1` 五大标准压力场景（S1–S5 · 规划）
+### 6.2 Sprint 2 `BreezeBench-v1` 五大标准压力场景（S1–S5 · 已落地）
 
-1. **S1 高频水群风暴（Burst Noise Filtering）**：50–100 条/分钟突发噪声下，检验 L0 压缩比与 L1 捞出隐蔽急事的召回率。
-2. **S2 跨源因果升级（Cross-Source Escalation）**：邮件 CI 报错 + 本地构建失败 + 群聊追问 + 10 分钟后日程串联的跨源升级能力。
-3. **S3 前后台并发抢占（Foreground-Background Preemption）**：`max_concurrency=1` 下后台大摘要被 `fg_chat` 前台请求秒级抢占的 P95/P99 延迟。
-4. **S4 专注态礼仪与抗骚扰（Focus Etiquette & Cooldown）**：`deep_work` / `in_meeting` 期间延后汇总与同主题冷却防刷屏。
-5. **S5 反馈自适应进化（Feedback Adaptation）**：连续 `suppress` 某类通知源后自动在 L1 静默拦截。
+确定性场景生成器位于 [src/cool_breeze/eval/scenarios.py](../src/cool_breeze/eval/scenarios.py)，导出轨迹位于 [datasets/breezebench_v1/](../datasets/breezebench_v1/)，一键评测入口为 [scripts/run_breezebench.py](../scripts/run_breezebench.py)：
 
-### 6.3 Full `BreezeBench-v1` 对比基线与量化指标
+1. **S1 高频水群风暴（Burst Noise Filtering）**：滚动 60 秒峰值达 **70 条/分钟** 的突发噪声流下，检验 L0 压缩比与 L1 捞出隐蔽急事的 100% 召回率。
+2. **S2 跨源因果升级（Cross-Source Escalation）**：本地构建 + 邮件告警 + 群聊追问多源共享实体串联的 `+1/+2` 跨源因果升级与无关实体隔离能力。
+3. **S3 前后台并发抢占（Foreground-Background Preemption）**：`local_max_concurrency=1` 下后台长推理被 `fg_chat` 前台请求（含隐私锁定请求）毫秒级抢占的 P95 延迟与零优先级反转表现。
+4. **S4 专注态礼仪与抗骚扰（Focus Etiquette & Cooldown）**：`deep_work` / `in_meeting` 期间 0% 误打断、延后入库与 `IDLE` 原子冲刷、P0 急事穿透及 20 分钟同主题冷却防刷屏。
+5. **S5 反馈自适应进化（Feedback Adaptation）**：跨 20 分钟冷却窗口的两个真实 `IDLE` 休止点投递后施加 2 次 `suppress` 反馈，驱动后续高信号噪声机器人事件在 L1 直接 `auto_suppressed`（0 LLM Token）。
+
+### 6.3 Full `BreezeBench-v1` 对比基线与量化指标（已验证）
+
+完整 5 场景 × 6 基线消融报表见 [docs/BREEZEBENCH_V1_REPORT.md](BREEZEBENCH_V1_REPORT.md)：
 
 | 基线代号 | 配置描述 | 阶段状态 |
 | :--- | :--- | :--- |
-| **B0 Naive Direct** | 无 L0 聚合、无 L1 过滤、FIFO 非抢占单槽位直连 LLM | Sprint 0 已落地 |
-| **B1 Fixed-Window Batch** | 固定时间窗口简单拼接，无 L1 语义初筛，无流式抢占 | Sprint 2 规划 |
-| **B2 Ablation (No L1 / No Preempt)** | 关闭 L1（及可选关闭抢占），量化各组件边际收益 | v0.1 无抢占消融已落地；含 L1 消融 Sprint 2 |
-| **B3 Cool Breeze (Full Local)** | 完整 L0 + L1 + L2 + 流式抢占 + 记忆/反馈闭环（纯本地） | Sprint 1 v0.2 全漏斗已落地；5 场景 `BreezeBench-v1` 评测 Sprint 2 |
-| **B4 Hybrid Spillover（可选拓展）** | 在 B3 基础上启用高水位云端溢出策略对比 | Sprint 2 规划 |
+| **B0 Naive Direct** | 无 L0 聚合、无 L1 过滤、FIFO 非抢占单槽位直连 LLM | 已落地（Sprint 0–2） |
+| **B1 Fixed-Window Batch** | 固定时间窗口简单拼接（默认 15s），无 L1 语义初筛，无流式抢占 | 已落地（Sprint 2） |
+| **B2a Ablation (No Preempt)** | 开启 L0 + L1 + L2 与记忆/冷却，关闭流式抢占（消融抢占独立收益） | 已落地（Sprint 2） |
+| **B2b Ablation (No L1)** | 开启 L0 + L2 + 抢占与记忆/冷却，关闭 L1 初筛（消融 L1 独立收益） | 已落地（Sprint 2） |
+| **B3 Cool Breeze (Full Local)** | **主推方案**：完整 L0 + L1 + L2 + 流式抢占 + 记忆/反馈闭环（100% 纯本地，单槽位并发） | 已落地（Sprint 2） |
+| **B4 Hybrid Spillover（可选拓展）** | 在 B3 基础上启用非敏感负载高水位云端溢流对比，含工作记忆敏感透传与本地槽位分区（严格校验 `privacy_leaked_calls == 0`） | 已落地（Sprint 2） |
 
-**核心量化指标**：提醒 Precision / Recall / F1、专注态误打断率（False Interruption Rate）、`P0`/`P1` 排队与端到端 P50/P95/P99 延迟、L2 调用压缩比与 Token 节省率。
+**核心量化指标**：提醒 Precision / Recall / F1、专注态误打断率（False Interruption Rate）、延后召回率、`P0`/`GT 急事` 端到端 P50/P95/P99 延迟、L2 调用压缩比与 Token 节省率、云端溢流比与隐私泄漏次数。
 
 真机本地运行配置模板请参阅 [configs/local_ai_pc_225h.yaml](../configs/local_ai_pc_225h.yaml)。

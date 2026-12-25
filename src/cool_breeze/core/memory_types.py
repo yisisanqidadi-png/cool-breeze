@@ -35,6 +35,7 @@ class MemoryHit(BaseModel):
     urgency: int = Field(default=2, ge=1, le=5)
     relevance_score: float = Field(default=0.0, ge=0.0)
     is_cross_source: bool = False
+    privacy_sensitive: bool = False
 
 
 class CooldownResult(BaseModel):

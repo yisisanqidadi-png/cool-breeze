@@ -1,0 +1,79 @@
+{"event_id":"s2-0001","timestamp_ms":0,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Start idle","metadata":{"focus_state":"idle"}}
+{"event_id":"s2-0004","timestamp_ms":3782,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0005","timestamp_ms":9894,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0006","timestamp_ms":16660,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0007","timestamp_ms":22980,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0008","timestamp_ms":29419,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0002","timestamp_ms":30000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Entered deep_work","metadata":{"focus_state":"deep_work"}}
+{"event_id":"s2-0009","timestamp_ms":35702,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0010","timestamp_ms":42200,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0011","timestamp_ms":49192,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0012","timestamp_ms":55407,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0069","timestamp_ms":60000,"source":"workspace","channel_id":"ci-runner","sender":"github-actions","content":"hk-node-02 预发分支测试回归需 review 确认，当前存在重试抖动待排查","metadata":{"branch":"main","service":"hk-node-02","ground_truth_action":"defer_digest"}}
+{"event_id":"s2-0013","timestamp_ms":61557,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0014","timestamp_ms":68438,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0015","timestamp_ms":74953,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0016","timestamp_ms":81462,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0017","timestamp_ms":87536,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0018","timestamp_ms":94540,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0019","timestamp_ms":100833,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0020","timestamp_ms":107206,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0021","timestamp_ms":113743,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0070","timestamp_ms":115000,"source":"email","channel_id":"ops-inbox","sender":"monitor@company.local","content":"hk-node-02 客户演示环境监控指标波动，请会议前 review 并确认上线审批","metadata":{"service":"hk-node-02","ground_truth_action":"defer_digest"}}
+{"event_id":"s2-0022","timestamp_ms":120506,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0023","timestamp_ms":127144,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0077","timestamp_ms":130000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"帮我快速总结一下刚才有没有必须立刻处理的生产故障？","metadata":{}}
+{"event_id":"s2-0024","timestamp_ms":133625,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0025","timestamp_ms":140272,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0026","timestamp_ms":146658,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0027","timestamp_ms":153035,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0028","timestamp_ms":159196,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0029","timestamp_ms":165911,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0030","timestamp_ms":172334,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0071","timestamp_ms":175000,"source":"im_group","channel_id":"#release-room","sender":"release-pm","content":"确认一下 hk-node-02 的客户演示评审和发布窗口还能按原计划推进吗，等待你的 approval","metadata":{"service":"hk-node-02","cross_source_chain":"A","ground_truth_action":"interrupt"}}
+{"event_id":"s2-0031","timestamp_ms":178987,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0032","timestamp_ms":185131,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0033","timestamp_ms":191935,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0034","timestamp_ms":198476,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0035","timestamp_ms":205263,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0036","timestamp_ms":211732,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0072","timestamp_ms":215000,"source":"calendar","channel_id":"work-calendar","sender":"calendar-sync","content":"日程提醒：10 分钟后【AIHT2027 架构评审与压测对齐会】开始","metadata":{"starts_in_ms":600000,"ground_truth_action":"interrupt"}}
+{"event_id":"s2-0037","timestamp_ms":218224,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0038","timestamp_ms":224672,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0039","timestamp_ms":230537,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0040","timestamp_ms":237534,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0076","timestamp_ms":240000,"source":"email","channel_id":"work-inbox","sender":"design@company.local","content":"下季度 UI 配色方案评审会议资料已发，请有空审阅回复。","metadata":{"ground_truth_action":"defer_digest","privacy_sensitive":true}}
+{"event_id":"s2-0041","timestamp_ms":243754,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0042","timestamp_ms":250770,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0043","timestamp_ms":256760,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0044","timestamp_ms":263457,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0073","timestamp_ms":265000,"source":"workspace","channel_id":"sec-ci","sender":"github-actions","content":"billing-gateway 集成测试凭证轮换配置等待 review 确认","metadata":{"service":"billing-gateway","ground_truth_action":"defer_digest"}}
+{"event_id":"s2-0045","timestamp_ms":269982,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0046","timestamp_ms":276504,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0047","timestamp_ms":282777,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0078","timestamp_ms":285000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"我现在正在专注写代码，有哪些跨源异常关联在一起？","metadata":{}}
+{"event_id":"s2-0048","timestamp_ms":289046,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0049","timestamp_ms":295681,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0050","timestamp_ms":302641,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0051","timestamp_ms":309289,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0074","timestamp_ms":315000,"source":"email","channel_id":"sec-inbox","sender":"sec-ops@company.local","content":"billing-gateway 接入方迁移清单与发布审批 approval 确认","metadata":{"service":"billing-gateway","ground_truth_action":"defer_digest"}}
+{"event_id":"s2-0052","timestamp_ms":315102,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0053","timestamp_ms":321539,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0054","timestamp_ms":328389,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0055","timestamp_ms":334766,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0056","timestamp_ms":341011,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0057","timestamp_ms":347681,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0058","timestamp_ms":354218,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0059","timestamp_ms":360706,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0075","timestamp_ms":365000,"source":"im_group","channel_id":"#api-partners","sender":"partner-pm","content":"关于 billing-gateway 接入方的 review 汇报和上线审批，客户在问什么时候确认","metadata":{"service":"billing-gateway","cross_source_chain":"B","ground_truth_action":"interrupt"}}
+{"event_id":"s2-0060","timestamp_ms":367127,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0061","timestamp_ms":373866,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0062","timestamp_ms":380130,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0063","timestamp_ms":386725,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0079","timestamp_ms":390000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"帮我列一下接下来半小时内需要注意的会议或截止事项。","metadata":{}}
+{"event_id":"s2-0064","timestamp_ms":393705,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0065","timestamp_ms":400169,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0066","timestamp_ms":406202,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-2","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0067","timestamp_ms":412946,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-3","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0068","timestamp_ms":419243,"source":"im_group","channel_id":"#dev-watercooler","sender":"dev-0","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s2-0003","timestamp_ms":420000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Returned to idle","metadata":{"focus_state":"idle"}}

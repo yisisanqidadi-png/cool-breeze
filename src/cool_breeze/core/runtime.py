@@ -258,6 +258,7 @@ def build_llm_request_for_episode(
         max_tokens = max(256, bg_output_tokens)
         sim_tokens = bg_output_tokens
 
+    is_private = bool(episode.metadata.get("privacy_sensitive", False))
     return LLMRequest(
         request_id=f"req-{episode.episode_id}",
         priority=priority,
@@ -273,6 +274,8 @@ def build_llm_request_for_episode(
             "fast_tracked": episode.fast_tracked,
             "raw_count": episode.raw_count,
             "window_end_ms": episode.window_end_ms,
+            "privacy_sensitive": is_private,
+            **({"allow_coalesce": False} if is_private else {}),
         },
     )
 

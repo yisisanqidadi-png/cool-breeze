@@ -126,18 +126,19 @@ class WorkingMemory:
         if entities is None:
             entities = self.extract_entities(text, episode.metadata)
         tokens = tokenize_bilingual(f"{text} {summary}")
+        privacy_flag = int(bool(episode.metadata.get("privacy_sensitive", False)))
         db = self.store.connection
         with db:
             db.execute(
                 """INSERT INTO working_episodes
                    (episode_id, source, channel_id, timestamp_ms, summary, entities_json,
-                    search_tokens, urgency)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    search_tokens, urgency, privacy_sensitive)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(episode_id) DO UPDATE SET
                        source=excluded.source, channel_id=excluded.channel_id,
                        timestamp_ms=excluded.timestamp_ms, summary=excluded.summary,
                        entities_json=excluded.entities_json, search_tokens=excluded.search_tokens,
-                       urgency=excluded.urgency""",
+                       urgency=excluded.urgency, privacy_sensitive=excluded.privacy_sensitive""",
                 (
                     episode.episode_id,
                     episode.source,
@@ -147,6 +148,7 @@ class WorkingMemory:
                     json.dumps(entities, ensure_ascii=False),
                     " ".join(tokens),
                     urgency,
+                    privacy_flag,
                 ),
             )
             norm_entities = list(
@@ -307,6 +309,7 @@ class WorkingMemory:
                     urgency=row["urgency"],
                     relevance_score=score,
                     is_cross_source=cross_source,
+                    privacy_sensitive=bool(row["privacy_sensitive"]),
                 )
             )
         hits.sort(key=lambda hit: (-hit.relevance_score, -hit.timestamp_ms, hit.episode_id))

@@ -159,6 +159,8 @@ class ScheduledItem:
             "coalesced_count": len(merged_ids),
             "coalesced_request_ids": list(merged_ids),
         }
+        if any(bool(c.request.metadata.get("privacy_sensitive", False)) for c in live):
+            merged_metadata["privacy_sensitive"] = True
 
         self.request = lead_req.model_copy(
             update={
@@ -215,6 +217,13 @@ class ScheduledItem:
         if not live:
             return [self.request.request_id]
         return [c.request.request_id for c in live]
+
+    def is_privacy_sensitive(self) -> bool:
+        """Return `True` if any live constituent (or materialized request) is privacy-sensitive."""
+        live = self.live_constituents()
+        if live:
+            return any(bool(c.request.metadata.get("privacy_sensitive", False)) for c in live)
+        return bool(self.request.metadata.get("privacy_sensitive", False))
 
     def resolve(self, result: LLMResult) -> None:
         """Deliver `result` to all non-withdrawn caller futures."""
@@ -325,6 +334,34 @@ class AdaptivePriorityQueue:
             result.extend([prio] * take)
             if len(result) >= limit:
                 break
+        return result
+
+    def peek_top_private_priorities(self, limit: int) -> list[Priority]:
+        """Return up to `limit` highest-urgency priorities among privacy-sensitive waiting items."""
+        if limit <= 0:
+            return []
+        self._purge_withdrawn_all_lanes()
+        result: list[Priority] = []
+        for prio in Priority:
+            for item in self._lanes[prio]:
+                if item.is_privacy_sensitive():
+                    result.append(prio)
+                    if len(result) >= limit:
+                        return result
+        return result
+
+    def peek_top_public_priorities(self, limit: int) -> list[Priority]:
+        """Return up to `limit` highest-urgency priorities among non-sensitive waiting items."""
+        if limit <= 0:
+            return []
+        self._purge_withdrawn_all_lanes()
+        result: list[Priority] = []
+        for prio in Priority:
+            for item in self._lanes[prio]:
+                if not item.is_privacy_sensitive():
+                    result.append(prio)
+                    if len(result) >= limit:
+                        return result
         return result
 
     async def enqueue(
@@ -580,24 +617,58 @@ class AdaptivePriorityQueue:
         async with self._cond:
             return self._pop_next_locked(now_ms=now_ms)
 
-    async def wait_for_item(self, *, now_ms_fn: Callable[[], int] | None = None) -> ScheduledItem | None:
-        """Block until a live item is available and pop it, or return `None` when closed."""
+    async def wait_for_item(
+        self,
+        *,
+        now_ms_fn: Callable[[], int] | None = None,
+        predicate: Callable[[ScheduledItem], bool] | None = None,
+    ) -> ScheduledItem | None:
+        """Block until a matching live item is available and pop it, or return `None` when closed."""
         async with self._cond:
             while True:
                 self._purge_withdrawn_all_lanes()
                 if self._raw_size_locked() > 0:
                     now_ms = now_ms_fn() if now_ms_fn is not None else None
-                    item = self._pop_next_locked(now_ms=now_ms)
+                    item = self._pop_next_locked(now_ms=now_ms, predicate=predicate)
                     if item is not None:
                         return item
                 if self._closed:
                     return None
                 await self._cond.wait()
 
+    def _pop_next_locked(
+        self,
+        *,
+        now_ms: int | None = None,
+        predicate: Callable[[ScheduledItem], bool] | None = None,
+    ) -> ScheduledItem | None:
+        for prio in Priority:
+            lane = self._lanes[prio]
+            idx = 0
+            while idx < len(lane):
+                item = lane[idx]
+                if not item.purge_withdrawn():
+                    lane.pop(idx)
+                    continue
+                if predicate is not None and not predicate(item):
+                    idx += 1
+                    continue
+                lane.pop(idx)
+                if now_ms is not None:
+                    item.mark_dequeued(now_ms)
+                item.materialize_request()
+                return item
+        return None
+
     async def close(self) -> None:
         """Mark queue closed and wake all waiting slot workers."""
         async with self._cond:
             self._closed = True
+            self._cond.notify_all()
+
+    async def notify_waiters(self) -> None:
+        """Wake sleeping slot workers to re-evaluate dispatch predicates."""
+        async with self._cond:
             self._cond.notify_all()
 
     async def reopen(self) -> None:
@@ -632,16 +703,3 @@ class AdaptivePriorityQueue:
         seqs = [existing.seq for existing in lane]
         idx = bisect_right(seqs, item.seq)
         lane.insert(idx, item)
-
-    def _pop_next_locked(self, *, now_ms: int | None = None) -> ScheduledItem | None:
-        for prio in Priority:
-            lane = self._lanes[prio]
-            while lane:
-                item = lane.pop(0)
-                if not item.purge_withdrawn():
-                    continue
-                if now_ms is not None:
-                    item.mark_dequeued(now_ms)
-                item.materialize_request()
-                return item
-        return None

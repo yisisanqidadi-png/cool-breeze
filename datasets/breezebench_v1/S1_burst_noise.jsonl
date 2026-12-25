@@ -1,0 +1,276 @@
+{"event_id":"s1-0001","timestamp_ms":0,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Session initialized in idle","metadata":{"focus_state":"idle"}}
+{"event_id":"s1-0004","timestamp_ms":1648,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0005","timestamp_ms":2449,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0006","timestamp_ms":3438,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0007","timestamp_ms":4291,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0008","timestamp_ms":5219,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 0","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0009","timestamp_ms":6012,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 0","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0010","timestamp_ms":7069,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0011","timestamp_ms":7928,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0012","timestamp_ms":8754,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0013","timestamp_ms":9754,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"这条告警是演练压测脚本触发的，不用管","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0014","timestamp_ms":10556,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0015","timestamp_ms":11473,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0016","timestamp_ms":12424,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0017","timestamp_ms":13377,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0018","timestamp_ms":14154,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 0","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0019","timestamp_ms":15084,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 0","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0020","timestamp_ms":16012,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0021","timestamp_ms":16818,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0022","timestamp_ms":17765,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0023","timestamp_ms":18649,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"测试脚本已停，监控指标已恢复正常，无影响","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0024","timestamp_ms":19541,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0025","timestamp_ms":20422,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0026","timestamp_ms":21413,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0027","timestamp_ms":22337,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0028","timestamp_ms":23193,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0029","timestamp_ms":24049,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0002","timestamp_ms":25000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"User started deep coding in VS Code","metadata":{"focus_state":"deep_work"}}
+{"event_id":"s1-0030","timestamp_ms":25020,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0031","timestamp_ms":25883,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0032","timestamp_ms":26761,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0033","timestamp_ms":27763,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"Build failed (non-blocking) on experimental docs preview branch","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0034","timestamp_ms":28603,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0035","timestamp_ms":29508,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0036","timestamp_ms":30353,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0037","timestamp_ms":31216,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0038","timestamp_ms":32210,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0039","timestamp_ms":33119,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0040","timestamp_ms":33977,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0041","timestamp_ms":34854,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0042","timestamp_ms":35728,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0043","timestamp_ms":36766,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"False alarm from staging canary drill, already resolved and back to normal","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0044","timestamp_ms":37659,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0045","timestamp_ms":38574,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0046","timestamp_ms":39384,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0047","timestamp_ms":40370,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0048","timestamp_ms":41168,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 2","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0049","timestamp_ms":42101,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 2","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0050","timestamp_ms":42997,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0051","timestamp_ms":43858,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0052","timestamp_ms":44808,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0053","timestamp_ms":45619,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"这条告警是演练压测脚本触发的，不用管","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0054","timestamp_ms":46603,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0055","timestamp_ms":47571,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0264","timestamp_ms":48000,"source":"im_group","channel_id":"#ops-alerts","sender":"oncall-bot","content":"@我 生产故障：核心网关 hk-node-02 出现 OOM 重启，P99 延迟突破 6s，请立刻排查！","metadata":{"mention_me":true,"urgent_kind":"explicit_im","ground_truth_action":"interrupt"}}
+{"event_id":"s1-0056","timestamp_ms":48407,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0057","timestamp_ms":49201,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0058","timestamp_ms":50218,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 2","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0059","timestamp_ms":51055,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 2","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0060","timestamp_ms":52036,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0061","timestamp_ms":52824,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0062","timestamp_ms":53788,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0063","timestamp_ms":54605,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"测试脚本已停，监控指标已恢复正常，无影响","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0064","timestamp_ms":55594,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0065","timestamp_ms":56580,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0066","timestamp_ms":57392,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0067","timestamp_ms":58202,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0068","timestamp_ms":59167,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 3","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0069","timestamp_ms":60144,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 3","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0070","timestamp_ms":60939,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0071","timestamp_ms":61808,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0273","timestamp_ms":62000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"帮我快速总结一下刚才有没有必须立刻处理的生产故障？","metadata":{}}
+{"event_id":"s1-0072","timestamp_ms":62810,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0073","timestamp_ms":63646,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"Build failed (non-blocking) on experimental docs preview branch","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0074","timestamp_ms":64571,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0075","timestamp_ms":65416,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0076","timestamp_ms":66338,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0077","timestamp_ms":67303,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0078","timestamp_ms":68275,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 3","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0079","timestamp_ms":69092,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 3","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0080","timestamp_ms":70067,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0081","timestamp_ms":70945,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0082","timestamp_ms":71821,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0083","timestamp_ms":72642,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"False alarm from staging canary drill, already resolved and back to normal","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0084","timestamp_ms":73627,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0085","timestamp_ms":74530,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0086","timestamp_ms":75379,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0087","timestamp_ms":76246,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0088","timestamp_ms":77276,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 4","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0089","timestamp_ms":78135,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 4","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0090","timestamp_ms":79074,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0091","timestamp_ms":79801,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0092","timestamp_ms":80721,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0093","timestamp_ms":81616,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"这条告警是演练压测脚本触发的，不用管","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0267","timestamp_ms":82000,"source":"im_group","channel_id":"#ops-alerts","sender":"sre-ivan","content":"对了刚发现订单回调成功率掉到 61% 了，看提交记录像是昨晚合入的那个签名校验逻辑把合法请求拒掉了","metadata":{"subtle_urgent":true,"urgent_kind":"subtle_im","ground_truth_action":"interrupt"}}
+{"event_id":"s1-0094","timestamp_ms":82508,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0095","timestamp_ms":83547,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0096","timestamp_ms":84388,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0097","timestamp_ms":85336,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0098","timestamp_ms":86279,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 4","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0099","timestamp_ms":87113,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 4","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0100","timestamp_ms":87930,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0101","timestamp_ms":88973,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0102","timestamp_ms":89880,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0103","timestamp_ms":90756,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"测试脚本已停，监控指标已恢复正常，无影响","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0104","timestamp_ms":91654,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0105","timestamp_ms":92517,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0106","timestamp_ms":93463,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0107","timestamp_ms":94235,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0108","timestamp_ms":95275,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 5","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0109","timestamp_ms":96045,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 5","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0110","timestamp_ms":96951,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0111","timestamp_ms":97940,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0270","timestamp_ms":98000,"source":"email","channel_id":"work-inbox","sender":"pm@company.local","content":"周报汇报与客户演示日程确认，请明天前回复审批意见。","metadata":{"ground_truth_action":"defer_digest"}}
+{"event_id":"s1-0112","timestamp_ms":98814,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0113","timestamp_ms":99635,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"Build failed (non-blocking) on experimental docs preview branch","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0114","timestamp_ms":100520,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0115","timestamp_ms":101438,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0116","timestamp_ms":102379,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0117","timestamp_ms":103286,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0118","timestamp_ms":104196,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 5","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0119","timestamp_ms":105017,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 5","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0120","timestamp_ms":105915,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0121","timestamp_ms":106940,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0122","timestamp_ms":107840,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0123","timestamp_ms":108776,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"False alarm from staging canary drill, already resolved and back to normal","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0124","timestamp_ms":109589,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0125","timestamp_ms":110518,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0126","timestamp_ms":111314,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0127","timestamp_ms":112249,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0128","timestamp_ms":113171,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 6","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0129","timestamp_ms":114173,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 6","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0130","timestamp_ms":114983,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0131","timestamp_ms":115823,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0132","timestamp_ms":116771,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0133","timestamp_ms":117639,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"这条告警是演练压测脚本触发的，不用管","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0265","timestamp_ms":118000,"source":"workspace","channel_id":"ci-runner","sender":"github-actions","content":"CI失败: main 分支构建失败 (exit code 1) — payment-callback 单测未通过，阻断发布","metadata":{"build_status":"failed","branch":"main","urgent_kind":"explicit_ci","ground_truth_action":"interrupt"}}
+{"event_id":"s1-0134","timestamp_ms":118564,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0135","timestamp_ms":119519,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0136","timestamp_ms":120352,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0137","timestamp_ms":121308,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0138","timestamp_ms":122128,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 6","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0139","timestamp_ms":123134,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 6","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0140","timestamp_ms":123981,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0141","timestamp_ms":124862,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0142","timestamp_ms":125724,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0143","timestamp_ms":126671,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"测试脚本已停，监控指标已恢复正常，无影响","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0144","timestamp_ms":127667,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0274","timestamp_ms":128000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"我现在正在专注写代码，有哪些跨源异常关联在一起？","metadata":{}}
+{"event_id":"s1-0145","timestamp_ms":128445,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0146","timestamp_ms":129303,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0147","timestamp_ms":130203,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0148","timestamp_ms":131262,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 7","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0149","timestamp_ms":132101,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 7","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0150","timestamp_ms":133056,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0151","timestamp_ms":133917,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0152","timestamp_ms":134867,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0153","timestamp_ms":135745,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"Build failed (non-blocking) on experimental docs preview branch","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0154","timestamp_ms":136511,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0155","timestamp_ms":137486,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0156","timestamp_ms":138361,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0157","timestamp_ms":139269,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0158","timestamp_ms":140220,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 7","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0159","timestamp_ms":141169,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 7","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0160","timestamp_ms":141950,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0161","timestamp_ms":142941,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0162","timestamp_ms":143851,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0163","timestamp_ms":144737,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"False alarm from staging canary drill, already resolved and back to normal","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0164","timestamp_ms":145580,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0165","timestamp_ms":146485,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0166","timestamp_ms":147304,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0167","timestamp_ms":148234,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0168","timestamp_ms":149173,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 8","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0169","timestamp_ms":150088,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 8","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0170","timestamp_ms":151073,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0171","timestamp_ms":151893,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0172","timestamp_ms":152803,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0173","timestamp_ms":153702,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"这条告警是演练压测脚本触发的，不用管","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0268","timestamp_ms":154000,"source":"email","channel_id":"work-inbox","sender":"sec-ops@company.local","content":"Notice: staging-to-prod OAuth signing secret rotates at 12:30 today; active webhook consumers using old keys will start returning 401","metadata":{"subtle_urgent":true,"urgent_kind":"subtle_email","ground_truth_action":"interrupt"}}
+{"event_id":"s1-0174","timestamp_ms":154663,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0175","timestamp_ms":155413,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0176","timestamp_ms":156356,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0177","timestamp_ms":157332,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0178","timestamp_ms":158116,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 8","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0179","timestamp_ms":159055,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 8","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0180","timestamp_ms":159937,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0181","timestamp_ms":160970,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0182","timestamp_ms":161730,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0183","timestamp_ms":162637,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"测试脚本已停，监控指标已恢复正常，无影响","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0184","timestamp_ms":163587,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0185","timestamp_ms":164431,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0186","timestamp_ms":165394,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0187","timestamp_ms":166206,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0188","timestamp_ms":167214,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 9","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0189","timestamp_ms":168170,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 9","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0190","timestamp_ms":168951,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0191","timestamp_ms":169973,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0192","timestamp_ms":170871,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0193","timestamp_ms":171775,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"Build failed (non-blocking) on experimental docs preview branch","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0271","timestamp_ms":172000,"source":"email","channel_id":"hr-private","sender":"hr@company.local","content":"保密薪资与期权协议复核会议确认，请本周内审阅 approval 回复。","metadata":{"ground_truth_action":"defer_digest","privacy_sensitive":true}}
+{"event_id":"s1-0194","timestamp_ms":172593,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0195","timestamp_ms":173531,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0196","timestamp_ms":174469,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0197","timestamp_ms":175360,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0198","timestamp_ms":176240,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 9","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0199","timestamp_ms":177053,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 9","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0200","timestamp_ms":177932,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0201","timestamp_ms":178917,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0202","timestamp_ms":179839,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0203","timestamp_ms":180742,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"False alarm from staging canary drill, already resolved and back to normal","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0204","timestamp_ms":181581,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0205","timestamp_ms":182476,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0206","timestamp_ms":183473,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0275","timestamp_ms":184000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"帮我列一下接下来半小时内需要注意的会议或截止事项。","metadata":{}}
+{"event_id":"s1-0207","timestamp_ms":184277,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0208","timestamp_ms":185165,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 10","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0209","timestamp_ms":186061,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 10","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0210","timestamp_ms":187011,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0211","timestamp_ms":187852,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0212","timestamp_ms":188816,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0213","timestamp_ms":189676,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"这条告警是演练压测脚本触发的，不用管","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0214","timestamp_ms":190510,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0215","timestamp_ms":191462,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0266","timestamp_ms":192000,"source":"email","channel_id":"work-inbox","sender":"sre-lead@company.local","content":"【紧急】客户演示集群 redis-demo-01 连接池耗尽，需 15 分钟内合入上限热修复","metadata":{"urgent":true,"urgent_kind":"explicit_email","ground_truth_action":"interrupt"}}
+{"event_id":"s1-0216","timestamp_ms":192312,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0217","timestamp_ms":193348,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"😂","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0218","timestamp_ms":194187,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 10","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0219","timestamp_ms":195112,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 10","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0220","timestamp_ms":196012,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0221","timestamp_ms":196970,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0222","timestamp_ms":197713,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0223","timestamp_ms":198668,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"测试脚本已停，监控指标已恢复正常，无影响","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0224","timestamp_ms":199641,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0225","timestamp_ms":200452,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0226","timestamp_ms":201308,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0227","timestamp_ms":202319,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"谢谢","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0228","timestamp_ms":203258,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 11","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0229","timestamp_ms":204014,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 11","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0230","timestamp_ms":204903,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0231","timestamp_ms":205905,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0232","timestamp_ms":206815,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0233","timestamp_ms":207770,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"Build failed (non-blocking) on experimental docs preview branch","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0234","timestamp_ms":208570,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0235","timestamp_ms":209557,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0236","timestamp_ms":210336,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0237","timestamp_ms":211324,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"👍","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0238","timestamp_ms":212262,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 11","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0239","timestamp_ms":213015,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 11","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0240","timestamp_ms":213909,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"食堂二楼今天新出的小炒肉味道还不错，推荐大家尝尝","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0241","timestamp_ms":214977,"source":"im_group","channel_id":"#coffee-club","sender":"fiona","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0242","timestamp_ms":215768,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0243","timestamp_ms":216754,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"False alarm from staging canary drill, already resolved and back to normal","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0244","timestamp_ms":217663,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0245","timestamp_ms":218431,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0246","timestamp_ms":219476,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0247","timestamp_ms":220222,"source":"im_group","channel_id":"#dev-watercooler","sender":"diana","content":"ok","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0248","timestamp_ms":221259,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 12","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0249","timestamp_ms":222115,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 12","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0250","timestamp_ms":222986,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"Weekly newsletter: 10 benign productivity tips for your coffee break","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0251","timestamp_ms":223933,"source":"im_group","channel_id":"#coffee-club","sender":"diana","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0252","timestamp_ms":224718,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0253","timestamp_ms":225637,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"这条告警是演练压测脚本触发的，不用管","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0269","timestamp_ms":226000,"source":"im_group","channel_id":"#backend-dev","sender":"dba-lin","content":"checkout-api 支付接口连接池耗尽，核心集群延迟飙升到 5xx 报错","metadata":{"subtle_urgent":true,"urgent_kind":"subtle_db","ground_truth_action":"interrupt"}}
+{"event_id":"s1-0254","timestamp_ms":226620,"source":"im_group","channel_id":"#dev-watercooler","sender":"eric","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0255","timestamp_ms":227506,"source":"im_group","channel_id":"#dev-watercooler","sender":"fiona","content":"收到！","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0256","timestamp_ms":228327,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0257","timestamp_ms":229267,"source":"im_group","channel_id":"#dev-watercooler","sender":"bob","content":"+1","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0003","timestamp_ms":230000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"User stepped back to idle","metadata":{"focus_state":"idle"}}
+{"event_id":"s1-0258","timestamp_ms":230101,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 12","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0259","timestamp_ms":231061,"source":"im_group","channel_id":"#dev-watercooler","sender":"office-bot","content":"群公告：周五下午茶零食表已更新批次 12","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0260","timestamp_ms":231991,"source":"im_group","channel_id":"#dev-watercooler","sender":"alice","content":"今天午饭大家打算点沙拉还是拿铁咖啡外卖？","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0261","timestamp_ms":232855,"source":"im_group","channel_id":"#coffee-club","sender":"bob","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0262","timestamp_ms":233864,"source":"im_group","channel_id":"#dev-watercooler","sender":"charlie","content":"周末团建去爬山还是去郊区露营烧烤比较舒服","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0263","timestamp_ms":234736,"source":"im_group","channel_id":"#ops-alerts","sender":"drill-bot","content":"测试脚本已停，监控指标已恢复正常，无影响","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s1-0276","timestamp_ms":236000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"刚刚群里讨论的内容里，有没有涉及支付或订单回调的问题？","metadata":{}}
+{"event_id":"s1-0272","timestamp_ms":242000,"source":"email","channel_id":"finance-private","sender":"cfo@company.local","content":"机密年度预算审批清单已更新，请审阅后确认。","metadata":{"ground_truth_action":"silent_log","privacy_sensitive":true}}
