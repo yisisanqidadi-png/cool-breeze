@@ -181,6 +181,12 @@ uv run python scripts/run_breezebench.py --export-datasets datasets/breezebench_
 
 # 5. 在真实本地模型（llama.cpp Vulkan / Ollama）上复现单槽位抢占与全漏斗压测
 uv run python scripts/verify_live_preemption.py --base-url http://127.0.0.1:8080/v1
+
+# 6. 启动零风险 Windows 本地只读采集与脱敏 JSONL 录制（Sprint 3 Step 1：前台专注态 + 工作区/Git + 可选本地 Webhook）
+uv run python scripts/record_live_trace.py --watch . --out-dir data/captures --preview-l0-l1
+
+# 将多日采集的轨迹压缩空窗并归零至 t=0，直接投入离线回放与消融
+uv run python scripts/record_live_trace.py --rebase data/captures/capture_YYYYMMDD.jsonl --rebase-out data/captures/rebased.jsonl --max-gap-ms 15000
 ```
 
 如需连接本地 `llama.cpp` Vulkan / Ollama 端点（默认 `http://127.0.0.1:8080/v1`），请参考 [configs/local_ai_pc_225h.yaml](configs/local_ai_pc_225h.yaml)；确定性离线回放仿真配置位于 [configs/replay_sim.yaml](configs/replay_sim.yaml)，Sprint 0 迷你回放验证集位于 [datasets/mini_burst_preemption.jsonl](datasets/mini_burst_preemption.jsonl)。
@@ -205,6 +211,7 @@ cool-breeze/
 ├── scripts/
 │   ├── demo_burst_preemption.py     # Sprint 1 v0.2 四路对比演示脚本
 │   ├── run_breezebench.py           # Sprint 2 BreezeBench-v1 五场景全量消融 CLI
+│   ├── record_live_trace.py         # Sprint 3 Step 1 本地只读信号采集、脱敏录制与轨迹归零 CLI
 │   └── verify_live_preemption.py    # Arc 130T / Ollama 真机单槽位抢占与联调压测脚本
 ├── src/cool_breeze/
 │   ├── core/                        # schemas.py, memory_types.py, clock.py, bus.py, runtime.py
@@ -213,9 +220,9 @@ cool-breeze/
 │   ├── memory/                      # store.py, working_memory.py, preference.py (SQLite WAL+FTS5)
 │   ├── llm/                         # base.py, openai_compat.py, sim_provider.py
 │   ├── eval/                        # BreezeBench-v1 评测指标、场景生成、基线与报告导出 (v0.3已实现)
-│   ├── adapters/                    # 自用外部信号源与通知适配器 (Sprint 3)
-│   └── web/                         # FastAPI + WebSocket 双模式可观测看板 (Sprint 3)
-└── tests/                           # 单元测试、竞态抢占、记忆持久化与 BreezeBench 回归测试 (215 passed)
+│   ├── adapters/                    # 只读本地适配器（Win32 专注态、工作区/Git、本地 Webhook、脱敏录制器 · Step 1已实现）
+│   └── web/                         # FastAPI + WebSocket 双模式可观测看板 (Sprint 3 Step 2)
+└── tests/                           # 单元测试、竞态抢占、记忆持久化、BreezeBench 与适配器回归测试 (224 passed)
 ```
 
 ---
@@ -227,7 +234,8 @@ cool-breeze/
 | **Sprint 0（立项原型 · 已完成）** | 2026/12/23 – 2027/01/10 | 冻结 Pydantic 核心契约与 Clock 抽象；打通 `EventBus` + `L0Coalescer` + `PreemptivePool` 流式抢占；完成 `ThrottledSimProvider` / `OpenAICompatProvider` 与 520 条 `mini_burst_preemption.jsonl` 三路对比 Demo |
 | **Sprint 1（异构漏斗与记忆 · 已完成）** | 2027/01/11 – 2027/02/05 | 落地 L1 四分量 CPU/NPU 轻量语义初筛、SQLite WAL/FTS5 双层记忆与反馈降权、L2 跨源决策与专注态延后回滚机制、四路 Arc 130T 校准回放验证与全套 P1 加固回归测试 |
 | **Sprint 2（基准与消融评测 · 已完成）** | 2027/02/06 – 2027/02/22 | 构建并开源 5 场景回放基准 **`BreezeBench-v1`**（`S1`–`S5` + 反馈边车），完成 `B0`/`B1`/`B2a`/`B2b`/`B3`/`B4` 全量消融、隐私传递污点隔离与 215 项回归测试 |
-| **Sprint 3（NPU 消融、自用闭环与双模式看板）** | 2027/02/23 – 2027/03 上旬 | 拓展可选 `[neural]` 轻量 Embedding（OpenVINO NPU / ONNX CPU）完成 L1 词法 vs 神经消融；落地 Watchdog + Windows 前台专注度只读适配器与脱敏 JSONL 录制；交付双模式 FastAPI + WebSocket 实时抢占甘特看板（本地自用 + 魔搭创空间演示），完成 GitHub 与魔搭双向终版开源 |
+| **Sprint 3 Step 1（自用只读采集 · 已完成）** | 2027/02/23 – 进行中 | 落地纯标准库 Windows 前台专注度只读适配器（零 IM 抓取、原始标题不落盘）、工作区/Git 监控（`watchdog` + 轮询双后端）、本地回环 Webhook 接入、PII/密钥脱敏与单调 JSONL 录制/归零流水线（`record_live_trace.py`） |
+| **Sprint 3 Step 2 + 2B-Lite（看板与 NPU 消融 · 下一站）** | 2027/02/26 – 2027/03 上旬 | 结合真实采集语料完成可选 `[neural]` OpenVINO NPU / ONNX CPU 轻量 Embedding 消融；交付双模式 FastAPI + WebSocket 实时抢占甘特看板（本地真机自用 + 魔搭创空间交互演示），完成 GitHub 与魔搭双向终版开源 |
 
 ---
 

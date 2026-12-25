@@ -90,3 +90,28 @@ focus:
   initial_state: "idle"
   defer_urgencies_during_focus: [3, 4]
   always_interrupt_urgency: 5
+
+# Read-only local self-use adapters & anonymized trace recorder (Sprint 3 Step 1 active)
+adapters:
+  windows_focus:
+    enabled: true
+    poll_interval_ms: 2000
+    idle_threshold_ms: 120000
+    debounce_polls: 2
+    fast_enter_meeting: true
+    inspect_window_title_in_memory: true   # Never persisted raw; in-memory meeting classification only
+  workspace_watch:
+    enabled: true
+    paths: ["."]
+    poll_interval_ms: 1500
+    debounce_ms: 1500
+    watch_git_state: true
+  local_webhook:
+    enabled: false                         # Opt-in loopback-only HTTP POST http://127.0.0.1:8765/events
+    host: "127.0.0.1"
+    port: 8765
+  recorder:
+    enabled: true
+    output_dir: "data/captures"
+    anonymize: true
+    rotate_daily: true

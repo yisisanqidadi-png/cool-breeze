@@ -1,0 +1,377 @@
+"""Anonymized monotonic JSONL trace recorder and replay post-processing utilities.
+
+Subscribes to an `EventBus`, runs every `RawEvent` through `TraceAnonymizer`,
+guarantees monotonic non-decreasing timestamps compatible with
+`load_jsonl_events(..., validate_monotonic=True)`, rotates logs cleanly by date
+or byte size, and exports companion summary sidecars for dataset curation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Self, TextIO
+
+from pydantic import BaseModel, Field
+
+from cool_breeze.adapters.privacy import AnonymizerConfig, TraceAnonymizer
+from cool_breeze.core.bus import EventBus, Subscription
+from cool_breeze.core.runtime import load_jsonl_events
+from cool_breeze.core.schemas import EventSource, RawEvent
+
+
+class TraceRecorderConfig(BaseModel):
+    """Configuration for `TraceRecorder`."""
+
+    output_dir: Path = Field(default=Path("data/captures"))
+    file_prefix: str = "capture"
+    max_file_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
+    rotate_daily: bool = True
+    flush_every_event: bool = True
+    write_summary_on_stop: bool = True
+    queue_maxsize: int = Field(default=4096, ge=64)
+    anonymizer: AnonymizerConfig = Field(default_factory=AnonymizerConfig)
+
+
+@dataclass(slots=True)
+class TraceRecorderStats:
+    """Live telemetry counters for `TraceRecorder`."""
+
+    events_recorded: int = 0
+    bytes_written: int = 0
+    privacy_sensitive_events: int = 0
+    redactions_applied: int = 0
+    files_created: list[str] = field(default_factory=list)
+    by_source: dict[str, int] = field(default_factory=dict)
+    first_timestamp_ms: int | None = None
+    last_timestamp_ms: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        duration_ms = (
+            max(0, self.last_timestamp_ms - self.first_timestamp_ms)
+            if self.first_timestamp_ms is not None and self.last_timestamp_ms is not None
+            else 0
+        )
+        return {
+            "events_recorded": self.events_recorded,
+            "bytes_written": self.bytes_written,
+            "privacy_sensitive_events": self.privacy_sensitive_events,
+            "redactions_applied": self.redactions_applied,
+            "files_created": list(self.files_created),
+            "by_source": dict(self.by_source),
+            "first_timestamp_ms": self.first_timestamp_ms,
+            "last_timestamp_ms": self.last_timestamp_ms,
+            "duration_ms": duration_ms,
+        }
+
+
+class TraceRecorder:
+    """Async subscriber writing anonymized, replay-ready monotonic JSONL traces."""
+
+    def __init__(self, config: TraceRecorderConfig | None = None) -> None:
+        self._config = config or TraceRecorderConfig()
+        self._anonymizer = TraceAnonymizer(self._config.anonymizer)
+        self._stats = TraceRecorderStats()
+        self._sub: Subscription[RawEvent] | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._fh: TextIO | None = None
+        self._current_path: Path | None = None
+        self._current_date_tag: str = ""
+        self._current_part: int = 0
+        self._current_bytes: int = 0
+        self._last_written_ts_ms: int = 0
+        self._running = False
+
+    @property
+    def config(self) -> TraceRecorderConfig:
+        return self._config
+
+    @property
+    def stats(self) -> TraceRecorderStats:
+        return self._stats
+
+    @property
+    def current_file(self) -> Path | None:
+        return self._current_path
+
+    @property
+    def created_file_paths(self) -> list[Path]:
+        """Full filesystem paths of trace files written in this session (internal use)."""
+        return [self._config.output_dir / name for name in self._stats.files_created]
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
+    def _date_tag_for_ms(self, timestamp_ms: int) -> str:
+        # Handle both epoch-ms (real clock) and small synthetic timestamps (ManualClock tests)
+        if 946_684_800_000 <= timestamp_ms <= 4_102_444_800_000:
+            try:
+                dt = datetime.fromtimestamp(timestamp_ms / 1000.0).astimezone()
+                return dt.strftime("%Y%m%d")
+            except (OverflowError, OSError, ValueError):
+                return "session"
+        return "session"
+
+    def _discover_latest_part(self, out_dir: Path, date_tag: str) -> tuple[int, int]:
+        """Return `(highest_existing_part, last_timestamp_ms)` for `date_tag` (or `(-1, 0)`)."""
+        if not out_dir.exists():
+            return -1, 0
+        pattern = re.compile(
+            rf"^{re.escape(self._config.file_prefix)}_{re.escape(date_tag)}(?:_part(\d+))?\.jsonl$"
+        )
+        highest_part = -1
+        latest_path: Path | None = None
+        for entry in out_dir.iterdir():
+            if not entry.is_file():
+                continue
+            m = pattern.match(entry.name)
+            if not m:
+                continue
+            part_num = int(m.group(1)) if m.group(1) is not None else 0
+            if part_num > highest_part:
+                highest_part = part_num
+                latest_path = entry
+
+        last_ts = 0
+        if latest_path is not None:
+            with contextlib.suppress(OSError, ValueError, json.JSONDecodeError):
+                raw_lines = [
+                    ln
+                    for ln in latest_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    if ln.strip()
+                ]
+                if raw_lines:
+                    payload = json.loads(raw_lines[-1])
+                    if isinstance(payload, dict) and isinstance(payload.get("timestamp_ms"), int):
+                        last_ts = max(0, payload["timestamp_ms"])
+        return highest_part, last_ts
+
+    def _ensure_file_open(self, timestamp_ms: int, next_line_bytes: int) -> TextIO:
+        date_tag = self._date_tag_for_ms(timestamp_ms) if self._config.rotate_daily else "session"
+        need_rotate = self._fh is None
+        resuming_date = False
+        if not need_rotate and date_tag != self._current_date_tag:
+            need_rotate = True
+            resuming_date = True
+        elif need_rotate:
+            resuming_date = True
+        elif (
+            self._current_bytes > 0
+            and (self._current_bytes + next_line_bytes) > self._config.max_file_bytes
+        ):
+            need_rotate = True
+            self._current_part += 1
+
+        if need_rotate:
+            self._close_current_file()
+            out_dir = self._config.output_dir
+            out_dir.mkdir(parents=True, exist_ok=True)
+            self._current_date_tag = date_tag
+
+            if resuming_date:
+                highest_part, existing_last_ts = self._discover_latest_part(out_dir, date_tag)
+                if existing_last_ts > self._last_written_ts_ms:
+                    self._last_written_ts_ms = existing_last_ts
+                self._current_part = max(0, highest_part)
+
+            while True:
+                suffix = f"_part{self._current_part:02d}" if self._current_part > 0 else ""
+                candidate = out_dir / f"{self._config.file_prefix}_{date_tag}{suffix}.jsonl"
+                if (
+                    candidate.exists()
+                    and candidate.stat().st_size > 0
+                    and candidate.stat().st_size + next_line_bytes > self._config.max_file_bytes
+                ):
+                    self._current_part += 1
+                    continue
+                self._current_path = candidate
+                break
+
+            existed_bytes = self._current_path.stat().st_size if self._current_path.exists() else 0
+            self._fh = self._current_path.open("a", encoding="utf-8", newline="\n")
+            self._current_bytes = existed_bytes
+            rel_name = self._current_path.name
+            if rel_name not in self._stats.files_created:
+                self._stats.files_created.append(rel_name)
+
+        assert self._fh is not None
+        return self._fh
+
+    def _close_current_file(self) -> None:
+        if self._fh is not None:
+            with contextlib.suppress(Exception):
+                self._fh.flush()
+            with contextlib.suppress(Exception):
+                self._fh.close()
+            self._fh = None
+
+    def record_event_sync(self, event: RawEvent) -> RawEvent:
+        """Anonymize, enforce timestamp monotonicity, and persist a single `RawEvent`."""
+        clean = self._anonymizer.anonymize_event(event)
+        # Ensure active part is opened first so resuming an existing part updates `_last_written_ts_ms`.
+        preliminary_bytes = len((clean.model_dump_json() + "\n").encode("utf-8"))
+        fh = self._ensure_file_open(clean.timestamp_ms, preliminary_bytes)
+
+        if clean.timestamp_ms < self._last_written_ts_ms:
+            clean = clean.model_copy(update={"timestamp_ms": self._last_written_ts_ms})
+        else:
+            self._last_written_ts_ms = clean.timestamp_ms
+
+        line = clean.model_dump_json() + "\n"
+        line_bytes = len(line.encode("utf-8"))
+        if self._current_bytes > 0 and (self._current_bytes + line_bytes) > self._config.max_file_bytes:
+            fh = self._ensure_file_open(clean.timestamp_ms, line_bytes)
+        fh.write(line)
+        if self._config.flush_every_event:
+            fh.flush()
+
+        self._current_bytes += line_bytes
+        self._stats.events_recorded += 1
+        self._stats.bytes_written += line_bytes
+        src_key = clean.source.value
+        self._stats.by_source[src_key] = self._stats.by_source.get(src_key, 0) + 1
+        if bool(clean.metadata.get("privacy_sensitive", False)):
+            self._stats.privacy_sensitive_events += 1
+        self._stats.redactions_applied = self._anonymizer.stats.redactions_applied
+        if self._stats.first_timestamp_ms is None:
+            self._stats.first_timestamp_ms = clean.timestamp_ms
+        self._stats.last_timestamp_ms = clean.timestamp_ms
+        return clean
+
+    async def start(self, bus: EventBus) -> None:
+        """Subscribe to `bus` and begin recording events asynchronously."""
+        if self._running:
+            return
+        sub = bus.subscribe(
+            maxsize=self._config.queue_maxsize,
+            backpressure="block",
+        )
+        self._sub = sub
+        self._running = True
+        self._task = asyncio.create_task(
+            self._consume_loop(sub), name="cool-breeze-trace-recorder"
+        )
+
+    async def _consume_loop(self, sub: Subscription[RawEvent]) -> None:
+        async for event in sub:
+            try:
+                self.record_event_sync(event)
+            except Exception:
+                # Never allow a single malformed payload to crash the consumer and stall publishers.
+                continue
+
+    async def stop(self) -> Path | None:
+        """Close subscription, drain remaining events, close file, and write summary sidecar."""
+        self._running = False
+        sub = self._sub
+        self._sub = None
+        if sub is not None:
+            sub.close()
+
+        task = self._task
+        self._task = None
+        if task is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+        self._close_current_file()
+        summary_path: Path | None = None
+        if self._config.write_summary_on_stop and self._current_path is not None:
+            summary_path = self._current_path.with_suffix(".summary.json")
+            summary_path.write_text(
+                json.dumps(self._stats.to_dict(), indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+        return summary_path
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+        await self.stop()
+
+
+def rebase_trace_timestamps(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    max_gap_ms: int | None = None,
+) -> list[RawEvent]:
+    """Rebase a wall-clock JSONL trace to `t=0` (optionally capping long idle gaps).
+
+    Makes multi-hour or multi-day live captures immediately replayable on `ManualClock`
+    or `ScaledClock` in `CoolBreezeRuntime` and `BreezeBench-v1`.
+    """
+    if max_gap_ms is not None and max_gap_ms < 0:
+        raise ValueError("max_gap_ms must be non-negative or None")
+    events = load_jsonl_events(input_path, validate_monotonic=True)
+    if not events:
+        out = Path(output_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("", encoding="utf-8")
+        return []
+
+    rebased: list[RawEvent] = []
+    cur_ts = 0
+    prev_raw_ts = events[0].timestamp_ms
+    for idx, ev in enumerate(events):
+        if idx > 0:
+            delta = max(0, ev.timestamp_ms - prev_raw_ts)
+            if max_gap_ms is not None and delta > max_gap_ms:
+                delta = max_gap_ms
+            cur_ts += delta
+            prev_raw_ts = ev.timestamp_ms
+        rebased.append(ev.model_copy(update={"timestamp_ms": cur_ts}))
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", encoding="utf-8", newline="\n") as fh:
+        for ev in rebased:
+            fh.write(ev.model_dump_json() + "\n")
+    return rebased
+
+
+def summarize_trace_file(path: str | Path) -> dict[str, Any]:
+    """Compute quick descriptive statistics for a captured or benchmark JSONL trace."""
+    events = load_jsonl_events(path, validate_monotonic=True)
+    by_source = Counter(ev.source.value for ev in events)
+    bg_ts = [
+        ev.timestamp_ms
+        for ev in events
+        if ev.source not in (EventSource.FOREGROUND_CHAT, EventSource.FOCUS_STATE)
+    ]
+    peak_per_min = 0
+    if bg_ts:
+        left = 0
+        for right, t_r in enumerate(bg_ts):
+            while bg_ts[left] <= t_r - 60_000:
+                left += 1
+            peak_per_min = max(peak_per_min, right - left + 1)
+
+    duration_ms = (events[-1].timestamp_ms - events[0].timestamp_ms) if len(events) >= 2 else 0
+    return {
+        "path": str(path),
+        "total_events": len(events),
+        "duration_ms": duration_ms,
+        "by_source": dict(by_source),
+        "privacy_sensitive_events": sum(
+            1 for ev in events if bool(ev.metadata.get("privacy_sensitive", False))
+        ),
+        "peak_bg_events_per_min": peak_per_min,
+    }
+
+
+__all__ = [
+    "TraceRecorder",
+    "TraceRecorderConfig",
+    "TraceRecorderStats",
+    "rebase_trace_timestamps",
+    "summarize_trace_file",
+]
