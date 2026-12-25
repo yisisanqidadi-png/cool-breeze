@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cool Breeze — 低并发流式抢占实时看板</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #12192e;
+      --surface-2: #18223d;
+      --border: #273557;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --primary: #38bdf8;
+      --primary-ink: #061523;
+      --p0: #38bdf8;
+      --p1: #fb7185;
+      --p2: #f59e0b;
+      --p3: #818cf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    body.light {
+      --bg: #f4f7fb;
+      --surface: #ffffff;
+      --surface-2: #eef3fa;
+      --border: #d5dfee;
+      --text: #101828;
+      --muted: #52627d;
+      --primary: #0284c7;
+      --primary-ink: #ffffff;
+      --p0: #0284c7;
+      --p1: #e11d48;
+      --p2: #d97706;
+      --p3: #6366f1;
+      --ok: #059669;
+      --warn: #b45309;
+      --danger: #dc2626;
+      --shadow: 0 6px 18px rgba(16, 24, 40, 0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1440px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+    }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .between { justify-content: space-between; }
+    .title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; margin: 0; }
+    .sub { font-size: 12px; color: var(--muted); margin: 2px 0 0; }
+    .sec-title { font-size: 14px; font-weight: 700; margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    }
+    .badge.live { border-color: var(--ok); color: var(--ok); }
+    .badge.mode { background: var(--primary); color: var(--primary-ink); border-color: transparent; }
+    .badge.warn { border-color: var(--warn); color: var(--warn); }
+    .badge.danger { border-color: var(--danger); color: var(--danger); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+    /* Controls */
+    select, input[type="text"], button {
+      font: inherit; font-size: 13px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text); padding: 6px 10px;
+    }
+    button { cursor: pointer; font-weight: 600; transition: opacity 120ms, transform 80ms, border-color 120ms; }
+    button:hover { opacity: 0.92; border-color: var(--primary); }
+    button:active { transform: translateY(1px); }
+    button.primary { background: var(--primary); color: var(--primary-ink); border-color: transparent; }
+    button.danger { border-color: var(--danger); color: var(--danger); }
+    button.active { background: var(--primary); color: var(--primary-ink); border-color: transparent; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .toggle-lbl { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+    .toggle-lbl input { accent-color: var(--primary); }
+
+    /* KPI Grid */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 960px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .kpi-grid { grid-template-columns: 1fr; } }
+    .kpi { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; }
+    .kpi-lbl { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-family: var(--mono); font-size: 20px; font-weight: 700; margin-top: 3px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* Gantt */
+    .gantt-wrap { position: relative; width: 100%; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    #gantt-canvas { display: block; width: 100%; height: 196px; }
+    #gantt-tip {
+      position: absolute; pointer-events: none; display: none; z-index: 10;
+      background: var(--surface); border: 1px solid var(--primary); border-radius: 8px;
+      padding: 7px 10px; font-size: 12px; font-family: var(--mono); box-shadow: var(--shadow);
+      max-width: 300px; white-space: pre-line;
+    }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+    /* Funnel bars */
+    .funnel-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 820px) { .funnel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .f-stage { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .f-bar-bg { height: 7px; border-radius: 999px; background: var(--bg); overflow: hidden; margin: 7px 0; }
+    .f-bar { height: 100%; border-radius: 999px; transition: width 220ms ease; }
+
+    /* Two-column main area */
+    .main-grid { display: grid; grid-template-columns: 1.02fr 1.18fr; gap: 14px; align-items: start; }
+    @media (max-width: 1040px) { .main-grid { grid-template-columns: 1fr; } }
+    .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+    /* Chat */
+    .chat-list { max-height: 290px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+    .chat-item { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; font-size: 13px; }
+    .chat-q { font-weight: 600; color: var(--primary); margin-bottom: 4px; }
+    .chat-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 5px; display: flex; flex-wrap: wrap; gap: 8px; }
+    .chat-form { display: flex; gap: 8px; margin-top: 10px; }
+    .chat-form input { flex: 1; min-width: 0; }
+
+    /* Decisions & Feedback */
+    .dec-list { max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 9px; padding-right: 4px; }
+    .dec-card { background: var(--surface-2); border: 1px solid var(--border); border-left: 4px solid var(--muted); border-radius: 10px; padding: 10px 12px; }
+    .dec-card.interrupt { border-left-color: var(--p1); }
+    .dec-card.defer_digest { border-left-color: var(--p2); }
+    .dec-card.silent_log { border-left-color: var(--muted); opacity: 0.82; }
+    .dec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+    .dec-title { font-weight: 700; font-size: 13px; }
+    .dec-body { font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
+    .fb-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+    .fb-btns { display: flex; gap: 6px; }
+    .fb-btn { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--surface); }
+
+    /* Activity log */
+    .log-list { max-height: 210px; overflow-y: auto; font-family: var(--mono); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+    .log-row { display: flex; gap: 8px; padding: 4px 7px; border-radius: 6px; background: var(--surface-2); }
+    .log-ts { color: var(--muted); shrink: 0; white-space: nowrap; }
+    .log-msg { min-width: 0; word-break: break-word; }
+    .empty { font-size: 12px; color: var(--muted); padding: 14px; text-align: center; border: 1px dashed var(--border); border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- Top Header & Controls -->
+    <header class="card">
+      <div class="row between" style="margin-bottom: 12px;">
+        <div>
+          <div class="row" style="gap: 8px;">
+            <h1 class="title">Cool Breeze 实时抢占与漏斗看板</h1>
+            <span id="badge-mode" class="badge mode">DEMO REPLAY</span>
+            <span id="badge-ws" class="badge"><span class="dot"></span>连接中...</span>
+            <span id="badge-provider" class="badge" style="font-family:var(--mono)">provider</span>
+          </div>
+          <p class="sub">低并发本地模型下的事件驱动 Personal Agent · 流式协作抢占甘特图 + L0/L1/L2 漏斗 + P0 前台对话 + 反馈降权闭环</p>
+        </div>
+        <div class="row">
+          <div class="row" style="gap: 5px;" title="切换用户专注态（切回 IDLE 立即冲刷延后摘要）">
+            <span style="font-size:12px;color:var(--muted)">专注态:</span>
+            <button id="foc-deep_work" onclick="setFocus('deep_work')">DEEP_WORK</button>
+            <button id="foc-in_meeting" onclick="setFocus('in_meeting')">IN_MEETING</button>
+            <button id="foc-idle" onclick="setFocus('idle')">IDLE</button>
+          </div>
+          <button onclick="toggleTheme()" title="切换深浅主题">☀/🌙</button>
+        </div>
+      </div>
+
+      <!-- Replay / Ablation Controls -->
+      <div id="replay-controls" class="row between" style="padding-top: 10px; border-top: 1px solid var(--border);">
+        <div class="row">
+          <select id="scenario-select" style="min-width: 240px;"></select>
+          <label class="toggle-lbl">
+            倍速
+            <input id="speedup-range" type="range" min="1" max="60" step="1" value="10" style="width:90px" oninput="document.getElementById('speedup-val').textContent=this.value+'x'" />
+            <span id="speedup-val" style="font-family:var(--mono);color:var(--text)">10x</span>
+          </label>
+          <label class="toggle-lbl" title="关闭即可现场复现 B2a 无抢占基线">
+            <input id="chk-preempt" type="checkbox" checked /> 流式抢占 (B3 vs B2a)
+          </label>
+          <label class="toggle-lbl" title="关闭即可现场复现 B2b 无 L1 基线">
+            <input id="chk-l1" type="checkbox" checked /> L1 初筛 (B3 vs B2b)
+          </label>
+        </div>
+        <div class="row">
+          <span id="replay-progress" style="font-family:var(--mono);font-size:12px;color:var(--muted)">待命</span>
+          <button id="btn-start" class="primary" onclick="startReplay()">▶ 开始回放</button>
+          <button id="btn-stop" class="danger" onclick="stopReplay()" disabled>⏹ 停止</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-lbl">L0+L1 漏斗压缩（原始 → L2 决策）</div>
+        <div id="kpi-funnel" class="kpi-val">0 → 0</div>
+        <div id="kpi-funnel-sub" class="kpi-sub">L0 去噪 0 · L1 拦截 0 · L1 均值 0.00ms</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">前台 P0 端到端 P95 / 流式抢占</div>
+        <div id="kpi-p0" class="kpi-val" style="color:var(--p0)">0.0 ms</div>
+        <div id="kpi-p0-sub" class="kpi-sub">P0 完成 0 次 · 协作抢占 0 次 · 队列深度 0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">累计 Token 消耗（含取消重试）</div>
+        <div id="kpi-tok" class="kpi-val">0</div>
+        <div id="kpi-tok-sub" class="kpi-sub">取消开销 0 tok · 活跃槽位 0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-lbl">专注态礼仪（打断 / 待冲刷 / 已冲刷）</div>
+        <div id="kpi-etiquette" class="kpi-val" style="color:var(--ok)">0 / 0 / 0</div>
+        <div id="kpi-etiquette-sub" class="kpi-sub">静默归档 0 · 冷却防骚扰 0 · 自动静默主题 0</div>
+      </div>
+    </section>
+
+    <!-- Live Preemption Gantt Chart -->
+    <section class="card">
+      <div class="sec-title">
+        <span>⚡ 低并发单槽位流式抢占甘特图（Real-Time Preemption Gantt Timeline）</span>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--p0)"></i>P0 前台交互</span>
+          <span><i class="sw" style="background:var(--p1)"></i>P1 紧急直通/提权</span>
+          <span><i class="sw" style="background:var(--p2)"></i>P2 常规推理</span>
+          <span><i class="sw" style="background:var(--p3)"></i>P3 摘要任务</span>
+          <span>⚡ 槽位即时抢占切点</span>
+        </div>
+      </div>
+      <div class="gantt-wrap">
+        <canvas id="gantt-canvas"></canvas>
+        <div id="gantt-tip"></div>
+      </div>
+    </section>
+
+    <!-- L0 -> L1 -> L2 Funnel Visualization -->
+    <section class="card">
+      <div class="sec-title">
+        <span>🌊 三层渐进式信号漏斗遥测（L0 → L1 → L2 Compression Funnel）</span>
+        <span id="funnel-ratio-badge" class="badge" style="font-family:var(--mono)">压缩比 —</span>
+      </div>
+      <div class="funnel-grid">
+        <div class="f-stage">
+          <div class="row between"><strong style="font-size:12px">Raw 输入事件</strong><span id="f-raw" style="font-family:var(--mono);font-weight:700">0</span></div>
+          <div class="f-bar-bg"><div id="fb-raw" class="f-bar" style="width:100%;background:var(--muted)"></div></div>
+          <div id="fs-raw" class="sub">等待事件流入 EventBus</div>
+        </div>
+        <div class="f-stage">
+          <div class="row between"><strong style="font-size:12px">L0 聚合事件包 (0 Token)</strong><span id="f-l0" style="font-family:var(--mono);font-weight:700">0</span></div>
+          <div class="f-bar-bg"><div id="fb-l0" class="f-bar" style="width:0%;background:var(--p3)"></div></div>
+          <div id="fs-l0" class="sub">去噪 0 · 去重 0</div>
+        </div>
+        <div class="f-stage">
+          <div class="row between"><strong style="font-size:12px">L1 语义初筛通过 (&lt;1ms)</strong><span id="f-l1" style="font-family:var(--mono);font-weight:700">0</span></div>
+          <div class="f-bar-bg"><div id="fb-l1" class="f-bar" style="width:0%;background:var(--p2)"></div></div>
+          <div id="fs-l1" class="sub">低分弃 0 · 静默弃 0 · 提权 P1 0</div>
+        </div>
+        <div class="f-stage">
+          <div class="row between"><strong style="font-size:12px">L2 有效打断 / 延后摘要</strong><span id="f-l2" style="font-family:var(--mono);font-weight:700">0</span></div>
+          <div class="f-bar-bg"><div id="fb-l2" class="f-bar" style="width:0%;background:var(--ok)"></div></div>
+          <div id="fs-l2" class="sub">打断 0 · 延后 0 · 静默 0</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Interactive Workspace -->
+    <div class="main-grid">
+      <!-- Left: P0 Chat + Event Injector + Live Telemetry Log -->
+      <div class="col">
+        <section class="card">
+          <div class="sec-title">
+            <span>💬 前台 P0 实时对话（后台满载时插话立即抢占槽位）</span>
+          </div>
+          <div class="row" style="margin-bottom: 8px; gap: 6px;">
+            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('帮我总结一下刚才的告警')">⚡ 总结告警</button>
+            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('今天下午有哪些会议冲突？')">📅 会议冲突</button>
+            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('现在最紧急需要我先处理哪件事？')">🎯 优先级建议</button>
+          </div>
+          <div id="chat-list" class="chat-list">
+            <div class="empty">点击上方快捷提问或在下方输入，直接触发 P0 最高优先级流式抢占。</div>
+          </div>
+          <form class="chat-form" onsubmit="sendChat(event)">
+            <input id="chat-input" type="text" placeholder="输入前台 P0 问题，按回车立即插队抢占..." autocomplete="off" />
+            <button id="chat-send-btn" type="submit" class="primary">发送 P0</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <div class="sec-title"><span>🧪 一键实时信号注入（现场压测漏斗与抢占）</span></div>
+          <div class="row" style="gap: 7px;">
+            <button onclick="injectPreset('noise_burst')">+15 水群噪声风暴</button>
+            <button onclick="injectPreset('subtle_urgent')" style="border-color:var(--p2)">+隐蔽急事（无关键词）</button>
+            <button onclick="injectPreset('explicit_outage')" style="border-color:var(--p1)">+P0 生产宕机告警</button>
+            <button onclick="injectPreset('routine_work')">+噪声审批机器人（可连点2次降权）</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="sec-title"><span>📡 实时系统事件流</span></div>
+          <div id="activity-log" class="log-list">
+            <div class="empty">等待遥测事件...</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right: Suppressed Topics + Deferred Digest Queue + L2 Decisions w/ Closed-Loop Feedback -->
+      <div class="col">
+        <section class="card">
+          <div class="sec-title">
+            <span>📬 专注态延后队列 &amp; 🔇 L1 自动静默主题</span>
+            <button style="font-size:12px;padding:3px 8px" onclick="setFocus('idle')">切至 IDLE 立即冲刷</button>
+          </div>
+          <div id="suppressed-box" class="row" style="margin-bottom: 8px;"></div>
+          <div id="deferred-list" style="display:flex;flex-direction:column;gap:6px;">
+            <div class="empty">当前无待冲刷的延后摘要（DEEP_WORK / IN_MEETING 期间常规事项将暂存于此）。</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="sec-title">
+            <span>🧠 L2 决策流与闭环反馈（连续 2 次「降权」自动在 L1 零 Token 静默）</span>
+            <span id="dec-count" class="badge" style="font-family:var(--mono)">0 条</span>
+          </div>
+          <div id="dec-list" class="dec-list">
+            <div class="empty">暂无 L2 决策记录。点击顶部「开始回放」或左侧「注入测试信号」即可观察实时决策与反馈闭环。</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      metrics: null,
+      scenarios: [],
+      gantt_spans: [],
+      decisions: [],
+      deferred_alerts: [],
+      delivered_digests: [],
+      suppressed_topics: [],
+      chat_messages: [],
+      activity_log: [],
+      renderedRects: [],
+    };
+
+    const PRIO_COLORS = {
+      0: () => getCss("--p0"),
+      1: () => getCss("--p1"),
+      2: () => getCss("--p2"),
+      3: () => getCss("--p3"),
+    };
+
+    function getCss(varName) {
+      return getComputedStyle(document.body).getPropertyValue(varName).trim() || "#38bdf8";
+    }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+    function fmtMs(ms) {
+      if (ms == null || Number.isNaN(ms)) return "0.0 ms";
+      if (ms >= 10000) return (ms / 1000).toFixed(2) + " s";
+      return Number(ms).toFixed(1) + " ms";
+    }
+    function toggleTheme() {
+      document.body.classList.toggle("light");
+      drawGantt();
+    }
+
+    // --- API Helpers ---
+    async function apiPost(url, body) {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+        throw new Error(err.detail || resp.statusText);
+      }
+      return resp.json();
+    }
+
+    async function startReplay() {
+      const scenario_id = document.getElementById("scenario-select").value;
+      const speedup = parseFloat(document.getElementById("speedup-range").value);
+      const enable_preemption = document.getElementById("chk-preempt").checked;
+      const enable_l1 = document.getElementById("chk-l1").checked;
+      try {
+        await apiPost("/api/replay/start", { scenario_id, speedup, enable_preemption, enable_l1 });
+      } catch (e) {
+        alert("启动回放失败: " + e.message);
+      }
+    }
+    async function stopReplay() {
+      try { await apiPost("/api/replay/stop", {}); } catch (e) { console.error(e); }
+    }
+    async function setFocus(focus_state) {
+      try { await apiPost("/api/focus", { focus_state, note: "看板手动切换" }); } catch (e) { console.error(e); }
+    }
+    async function injectPreset(preset) {
+      try { await apiPost("/api/inject", { preset }); } catch (e) { alert("注入失败: " + e.message); }
+    }
+    async function sendFeedback(episode_id, kind) {
+      try {
+        await apiPost("/api/feedback", { episode_id, kind });
+      } catch (e) {
+        alert("反馈失败: " + e.message);
+      }
+    }
+    function quickChat(text) {
+      document.getElementById("chat-input").value = text;
+      sendChat(new Event("submit"));
+    }
+    async function sendChat(ev) {
+      ev.preventDefault();
+      const inp = document.getElementById("chat-input");
+      const btn = document.getElementById("chat-send-btn");
+      const content = inp.value.trim();
+      if (!content) return;
+      inp.value = "";
+      btn.disabled = true;
+      btn.textContent = "抢占推理中...";
+      try {
+        await apiPost("/api/chat", { content });
+      } catch (e) {
+        alert("P0 对话失败: " + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "发送 P0";
+      }
+    }
+
+    // --- Renderers ---
+    function renderScenarios() {
+      const sel = document.getElementById("scenario-select");
+      const cur = sel.value;
+      sel.innerHTML = state.scenarios.map((s) =>
+        `<option value="${esc(s.id)}">${esc(s.title)}${s.event_count ? ` (${s.event_count})` : ""}</option>`
+      ).join("");
+      if (cur && state.scenarios.some((s) => s.id === cur)) sel.value = cur;
+      else if (state.metrics?.replay?.scenario_id) sel.value = state.metrics.replay.scenario_id;
+    }
+
+    function renderMetrics() {
+      const m = state.metrics;
+      if (!m) return;
+      const modeBadge = document.getElementById("badge-mode");
+      modeBadge.textContent = m.mode === "local_live" ? "LOCAL LIVE · 真机模式" : "DEMO REPLAY · 交互回放";
+      document.getElementById("badge-provider").textContent = m.provider_name;
+      document.getElementById("replay-controls").style.display = m.mode === "local_live" ? "none" : "flex";
+
+      ["deep_work", "in_meeting", "idle"].forEach((st) => {
+        const b = document.getElementById("foc-" + st);
+        if (b) b.classList.toggle("active", m.focus_state === st);
+      });
+
+      const rep = m.replay || {};
+      document.getElementById("btn-stop").disabled = !rep.running;
+      document.getElementById("replay-progress").textContent = rep.running
+        ? `回放中 ${rep.published_events}/${rep.total_events} (${rep.speedup}x)`
+        : (rep.total_events > 0 ? `已完成 ${rep.published_events}/${rep.total_events}` : "待命");
+
+      const f = m.funnel || {};
+      const sc = m.scheduler || {};
+      const raw = f.raw_events || 0;
+      const l2 = f.l2_evaluated || 0;
+      const compPct = raw > 0 ? Math.max(0, (1 - (l2 / raw)) * 100).toFixed(1) + "%" : "—";
+
+      document.getElementById("kpi-funnel").textContent = `${raw} → ${l2}`;
+      document.getElementById("kpi-funnel-sub").textContent =
+        `L0 去噪/去重 ${(f.l0_dropped_noise||0)+(f.l0_dropped_duplicates||0)} · L1 拦截 ${(f.l1_dropped_low_score||0)+(f.l1_dropped_suppressed||0)} · L1 均值 ${f.l1_avg_ms||0}ms`;
+
+      document.getElementById("kpi-p0").textContent = sc.p0_count > 0 ? fmtMs(sc.p0_p95_ms) : "—";
+      document.getElementById("kpi-p0-sub").textContent =
+        `P0 完成 ${sc.p0_count||0} 次 (P50 ${fmtMs(sc.p0_p50_ms)}) · 协作抢占 ${sc.preempted||0} 次 · 队列 ${sc.queue_depth||0}`;
+
+      document.getElementById("kpi-tok").textContent = (sc.total_tokens || 0).toLocaleString();
+      document.getElementById("kpi-tok-sub").textContent =
+        `取消重试开销 ${(sc.wasted_tokens||0).toLocaleString()} tok · 活跃槽位 ${sc.active_slots||0} · 合并 ${sc.coalesced||0}`;
+
+      document.getElementById("kpi-etiquette").textContent =
+        `${f.l2_interrupt||0} / ${f.deferred_pending||0} / ${f.deferred_flushed||0}`;
+      document.getElementById("kpi-etiquette-sub").textContent =
+        `静默 ${f.l2_silent||0} · 冷却拦截 ${f.l2_cooldown_suppressed||0} · 自动静默主题 ${state.suppressed_topics.length}`;
+
+      // Funnel visual bars
+      document.getElementById("funnel-ratio-badge").textContent = `总过滤率 ${compPct}`;
+      const denom = Math.max(1, raw);
+      const l0Out = f.l0_episodes_emitted || 0;
+      const l1Out = f.l1_passed_to_l2 || 0;
+      const actionable = (f.l2_interrupt || 0) + (f.l2_defer || 0);
+
+      document.getElementById("f-raw").textContent = raw;
+      document.getElementById("fs-raw").textContent = raw > 0 ? `虚拟时钟 ${(m.now_ms/1000).toFixed(1)}s` : "等待事件流入 EventBus";
+      document.getElementById("f-l0").textContent = l0Out;
+      document.getElementById("fb-l0").style.width = Math.min(100, (l0Out / denom) * 100) + "%";
+      document.getElementById("fs-l0").textContent = `去噪 ${f.l0_dropped_noise||0} · 去重 ${f.l0_dropped_duplicates||0}`;
+
+      document.getElementById("f-l1").textContent = l1Out;
+      document.getElementById("fb-l1").style.width = Math.min(100, (l1Out / denom) * 100) + "%";
+      document.getElementById("fs-l1").textContent = `低分弃 ${f.l1_dropped_low_score||0} · 静默弃 ${f.l1_dropped_suppressed||0} · 提权 P1 ${f.l1_promoted_urgent||0}`;
+
+      document.getElementById("f-l2").textContent = actionable;
+      document.getElementById("fb-l2").style.width = Math.min(100, (actionable / denom) * 100) + "%";
+      document.getElementById("fs-l2").textContent = `打断 ${f.l2_interrupt||0} · 延后 ${f.l2_defer||0} · 静默 ${f.l2_silent||0}`;
+    }
+
+    function renderChat() {
+      const box = document.getElementById("chat-list");
+      if (!state.chat_messages.length) {
+        box.innerHTML = `<div class="empty">点击上方快捷提问或在下方输入，直接触发 P0 最高优先级流式抢占。</div>`;
+        return;
+      }
+      box.innerHTML = state.chat_messages.slice(-25).reverse().map((c) => `
+        <div class="chat-item">
+          <div class="chat-q">Q: ${esc(c.query)}</div>
+          <div>${esc(c.reply)}</div>
+          <div class="chat-meta">
+            <span>Queue Wait: <strong>${fmtMs(c.queue_wait_ms)}</strong></span>
+            <span>TTFT: ${fmtMs(c.ttft_ms)}</span>
+            <span>E2E: <strong>${fmtMs(c.total_latency_ms)}</strong></span>
+            <span>${c.origin === "interactive" ? "手动插话" : "轨迹 P0"}</span>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function renderDeferredAndSuppressed() {
+      const supBox = document.getElementById("suppressed-box");
+      if (state.suppressed_topics.length) {
+        supBox.innerHTML = state.suppressed_topics.map((t) =>
+          `<span class="badge danger">🔇 L1 自动静默: ${esc(t.source)}:${esc(t.channel_id)} (${esc(t.topic_key).slice(0,18)})</span>`
+        ).join("");
+      } else {
+        supBox.innerHTML = "";
+      }
+
+      const defBox = document.getElementById("deferred-list");
+      const parts = [];
+      if (state.deferred_alerts.length) {
+        parts.push(...state.deferred_alerts.slice(-12).reverse().map((d) => `
+          <div class="row between" style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px">
+            <span><strong>⏳ [u=${d.urgency}] ${esc(d.title)}</strong> — ${esc(d.summary).slice(0,80)}</span>
+            <span style="font-family:var(--mono);color:var(--muted)">t=${(d.deferred_at_ms/1000).toFixed(1)}s</span>
+          </div>
+        `));
+      }
+      if (state.delivered_digests.length) {
+        const latest = state.delivered_digests[state.delivered_digests.length - 1];
+        const titles = (latest.items || []).map((x) => `[u=${x.urgency}] ${x.title}`).join(" · ");
+        parts.push(`
+          <div class="row between" style="background:var(--surface-2);border:1px solid var(--ok);border-radius:8px;padding:7px 10px;font-size:12px">
+            <span><strong>📬 最近已冲刷摘要 (${latest.count} 条)</strong> — ${esc(titles).slice(0,110)}</span>
+            <span style="font-family:var(--mono);color:var(--ok)">t=${(latest.ts_ms/1000).toFixed(1)}s</span>
+          </div>
+        `);
+      }
+      defBox.innerHTML = parts.length
+        ? parts.join("")
+        : `<div class="empty">当前无待冲刷的延后摘要（DEEP_WORK / IN_MEETING 期间常规事项将暂存于此）。</div>`;
+    }
+
+    function renderDecisions() {
+      document.getElementById("dec-count").textContent = `${state.decisions.length} 条`;
+      const box = document.getElementById("dec-list");
+      if (!state.decisions.length) {
+        box.innerHTML = `<div class="empty">暂无 L2 决策记录。点击顶部「开始回放」或左侧「注入测试信号」即可观察实时决策与反馈闭环。</div>`;
+        return;
+      }
+      box.innerHTML = state.decisions.slice(-40).reverse().map((d) => {
+        const memTag = d.related_memory_ids && d.related_memory_ids.length
+          ? `<span class="badge live">🔗 跨源记忆 ×${d.related_memory_ids.length}</span>` : "";
+        const supTag = d.auto_suppressed
+          ? `<span class="badge danger">🔇 L1 已自动静默</span>` : "";
+        const cdTag = d.cooldown_suppressed
+          ? `<span class="badge warn">❄ 冷却防重</span>` : "";
+        const fbHist = d.feedback_history && d.feedback_history.length
+          ? `<span style="font-size:11px;color:var(--muted)">已反馈: ${esc(d.feedback_history.join(", "))}</span>` : "";
+        return `
+          <div class="dec-card ${esc(d.action)}">
+            <div class="dec-head">
+              <span class="dec-title">[u=${d.urgency}] ${esc(d.title)}</span>
+              <div class="row" style="gap:5px">
+                <span class="badge">${esc(d.action.toUpperCase())}</span>
+                ${memTag}${cdTag}${supTag}
+              </div>
+            </div>
+            <div class="dec-body">${esc(d.summary)}</div>
+            <div class="fb-row">
+              <span style="font-family:var(--mono);font-size:11px;color:var(--muted)">
+                ${esc(d.source)}:${esc(d.channel_id)} · ${fmtMs(d.latency_ms)} · ${(d.prompt_tokens||0)+(d.completion_tokens||0)} tok
+              </span>
+              <div class="row" style="gap:6px">
+                ${fbHist}
+                <div class="fb-btns">
+                  <button class="fb-btn" onclick="sendFeedback('${esc(d.episode_id)}','useful')">👍 有用</button>
+                  <button class="fb-btn" onclick="sendFeedback('${esc(d.episode_id)}','snooze')">⏰ 稍后</button>
+                  <button class="fb-btn" onclick="sendFeedback('${esc(d.episode_id)}','suppress')">🔇 降权</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderActivity() {
+      const box = document.getElementById("activity-log");
+      if (!state.activity_log.length) {
+        box.innerHTML = `<div class="empty">等待遥测事件...</div>`;
+        return;
+      }
+      box.innerHTML = state.activity_log.slice(-50).reverse().map((a) => `
+        <div class="log-row">
+          <span class="log-ts">[${(a.ts_ms / 1000).toFixed(1)}s]</span>
+          <span class="log-msg"><strong>${esc(a.title)}</strong>${a.detail ? " — " + esc(a.detail) : ""}</span>
+        </div>
+      `).join("");
+    }
+
+    // --- Real-Time Preemption Gantt Canvas ---
+    function drawGantt() {
+      const canvas = document.getElementById("gantt-canvas");
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(320, Math.floor(rect.width));
+      const h = Math.max(180, Math.floor(rect.height));
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const borderCol = getCss("--border");
+      const mutedCol = getCss("--muted");
+      const textCol = getCss("--text");
+      const padL = 76, padR = 16, padT = 22, padB = 26;
+      const plotW = Math.max(100, w - padL - padR);
+      const plotH = Math.max(80, h - padT - padB);
+
+      const lanes = [
+        { prio: 0, label: "P0 前台", color: PRIO_COLORS[0]() },
+        { prio: 1, label: "P1 紧急", color: PRIO_COLORS[1]() },
+        { prio: 2, label: "P2 常规", color: PRIO_COLORS[2]() },
+        { prio: 3, label: "P3 摘要", color: PRIO_COLORS[3]() },
+      ];
+      const laneH = plotH / lanes.length;
+
+      // Time window calculation: show rolling window ending at max(now_ms, max_end)
+      const nowMs = state.metrics?.now_ms || 0;
+      let maxT = Math.max(10000, nowMs);
+      let minT = 0;
+      for (const sp of state.gantt_spans) {
+        if (sp.end_ms && sp.end_ms > maxT) maxT = sp.end_ms;
+        if (sp.start_ms > maxT) maxT = sp.start_ms + 500;
+      }
+      const windowSpan = Math.max(12000, Math.min(maxT, 120000));
+      minT = Math.max(0, maxT - windowSpan);
+      const scaleX = (t) => padL + ((t - minT) / Math.max(1, maxT - minT)) * plotW;
+
+      // Grid & Lane Labels
+      ctx.font = "12px " + getCss("--mono");
+      lanes.forEach((ln, idx) => {
+        const y = padT + idx * laneH;
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, y + laneH);
+        ctx.lineTo(w - padR, y + laneH);
+        ctx.stroke();
+
+        ctx.fillStyle = ln.color;
+        ctx.fillText(ln.label, 10, y + laneH * 0.62);
+      });
+
+      // Time ticks
+      ctx.fillStyle = mutedCol;
+      for (let i = 0; i <= 5; i++) {
+        const t = minT + ((maxT - minT) * i) / 5;
+        const x = scaleX(t);
+        ctx.strokeStyle = borderCol;
+        ctx.globalAlpha = 0.4;
+        ctx.beginPath();
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, padT + plotH);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillText((t / 1000).toFixed(1) + "s", Math.min(w - 42, Math.max(padL, x - 14)), h - 8);
+      }
+
+      // Draw spans
+      state.renderedRects = [];
+      for (const sp of state.gantt_spans) {
+        const endT = sp.end_ms != null ? sp.end_ms : Math.max(sp.start_ms + 300, nowMs);
+        if (endT < minT) continue;
+        const laneIdx = Math.min(3, Math.max(0, sp.priority));
+        const x1 = Math.max(padL, scaleX(sp.start_ms));
+        const x2 = Math.max(x1 + 5, Math.min(w - padR, scaleX(endT)));
+        const y = padT + laneIdx * laneH + 6;
+        const barH = Math.max(14, laneH - 12);
+        const col = PRIO_COLORS[laneIdx]();
+
+        ctx.save();
+        ctx.fillStyle = col;
+        ctx.globalAlpha = sp.status === "preempted" ? 0.55 : (sp.status === "shed" ? 0.35 : 0.92);
+        ctx.beginPath();
+        ctx.roundRect(x1, y, x2 - x1, barH, 4);
+        ctx.fill();
+
+        if (sp.status === "running") {
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = textCol;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        if (sp.status === "preempted") {
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = getCss("--danger");
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x2, y - 3);
+          ctx.lineTo(x2, y + barH + 3);
+          ctx.stroke();
+          ctx.fillStyle = getCss("--warn");
+          ctx.font = "bold 12px sans-serif";
+          ctx.fillText("⚡", x2 - 4, y + barH - 2);
+        }
+        ctx.restore();
+
+        state.renderedRects.push({ x: x1, y, w: x2 - x1, h: barH, span: sp, endT });
+      }
+
+      if (!state.gantt_spans.length) {
+        ctx.fillStyle = mutedCol;
+        ctx.font = "13px sans-serif";
+        ctx.fillText("点击顶部「开始回放」或发送一条 P0 对话，实时观测单槽位流式抢占时间线...", padL + 16, padT + plotH * 0.52);
+      }
+    }
+
+    // Hover tooltip on Gantt
+    const ganttCanvas = document.getElementById("gantt-canvas");
+    const ganttTip = document.getElementById("gantt-tip");
+    ganttCanvas.addEventListener("mousemove", (ev) => {
+      const rect = ganttCanvas.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      let hit = null;
+      for (let i = state.renderedRects.length - 1; i >= 0; i--) {
+        const r = state.renderedRects[i];
+        if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) { hit = r; break; }
+      }
+      if (!hit) { ganttTip.style.display = "none"; return; }
+      const sp = hit.span;
+      const dur = Math.max(0, hit.endT - sp.start_ms);
+      ganttTip.textContent =
+        `${sp.request_id}\n${sp.priority_name} | slot=${sp.slot_id} | ${sp.status}\n` +
+        `start=${(sp.start_ms/1000).toFixed(2)}s  dur=${dur.toFixed(0)}ms` +
+        (sp.preempted_count ? `\npreempted=${sp.preempted_count}` : "");
+      ganttTip.style.display = "block";
+      ganttTip.style.left = Math.min(rect.width - 240, mx + 12) + "px";
+      ganttTip.style.top = Math.max(6, my - 40) + "px";
+    });
+    ganttCanvas.addEventListener("mouseleave", () => { ganttTip.style.display = "none"; });
+    window.addEventListener("resize", drawGantt);
+
+    // --- WebSocket Real-Time Stream ---
+    function applySnapshot(snap) {
+      state.metrics = snap.metrics || null;
+      state.scenarios = snap.scenarios || [];
+      state.gantt_spans = snap.gantt_spans || [];
+      state.decisions = snap.decisions || [];
+      state.deferred_alerts = snap.deferred_alerts || [];
+      state.delivered_digests = snap.delivered_digests || [];
+      state.suppressed_topics = snap.suppressed_topics || [];
+      state.chat_messages = snap.chat_messages || [];
+      state.activity_log = snap.activity_log || [];
+      // Synchronize replay controls from server's effective configuration
+      if (state.metrics) {
+        const sp = Math.min(60, Math.max(1, Math.round(state.metrics.replay?.speedup || 10)));
+        const slider = document.getElementById("speedup-range");
+        if (slider) slider.value = String(sp);
+        const sval = document.getElementById("speedup-val");
+        if (sval) sval.textContent = sp + "x";
+        const cPre = document.getElementById("chk-preempt");
+        if (cPre && typeof state.metrics.enable_preemption === "boolean") cPre.checked = state.metrics.enable_preemption;
+        const cL1 = document.getElementById("chk-l1");
+        if (cL1 && typeof state.metrics.enable_l1 === "boolean") cL1.checked = state.metrics.enable_l1;
+      }
+      renderScenarios();
+      renderMetrics();
+      renderChat();
+      renderDeferredAndSuppressed();
+      renderDecisions();
+      renderActivity();
+      drawGantt();
+    }
+
+    function connectWS() {
+      const wsBadge = document.getElementById("badge-ws");
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      ws.onopen = () => {
+        wsBadge.className = "badge live";
+        wsBadge.innerHTML = `<span class="dot"></span>WS 实时流`;
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        const t = msg.type, d = msg.data;
+        if (t === "snapshot") {
+          applySnapshot(d);
+        } else if (t === "metrics") {
+          state.metrics = d;
+          renderMetrics();
+          drawGantt();
+        } else if (t === "gantt_span") {
+          const idx = state.gantt_spans.findIndex((s) => s.span_id === d.span_id);
+          if (idx >= 0) state.gantt_spans[idx] = d;
+          else state.gantt_spans.push(d);
+          if (state.gantt_spans.length > 360) state.gantt_spans.shift();
+          drawGantt();
+        } else if (t === "decision") {
+          state.decisions.push(d);
+          if (state.decisions.length > 140) state.decisions.shift();
+          if (d.action === "defer_digest") {
+            state.deferred_alerts.push({
+              episode_id: d.episode_id,
+              topic_key: d.topic_key,
+              title: d.title,
+              summary: d.summary,
+              urgency: d.urgency,
+              deferred_at_ms: d.ts_ms,
+            });
+            renderDeferredAndSuppressed();
+          }
+          renderDecisions();
+        } else if (t === "digest_flush") {
+          const flushedIds = new Set((d.items || []).map((x) => x.episode_id));
+          state.deferred_alerts = state.deferred_alerts.filter((x) => !flushedIds.has(x.episode_id));
+          state.delivered_digests.push(d);
+          if (state.delivered_digests.length > 50) state.delivered_digests.shift();
+          renderDeferredAndSuppressed();
+        } else if (t === "chat_reply") {
+          state.chat_messages.push(d);
+          if (state.chat_messages.length > 80) state.chat_messages.shift();
+          renderChat();
+        } else if (t === "focus_change") {
+          if (state.metrics) state.metrics.focus_state = d.focus_state;
+          renderMetrics();
+        } else if (t === "feedback_applied") {
+          for (const dec of state.decisions) {
+            if (dec.episode_id === d.episode_id) dec.feedback_history.push(d.kind);
+            if (dec.source === d.source && dec.channel_id === d.channel_id && dec.topic_key === d.topic_key) {
+              dec.auto_suppressed = d.auto_suppressed;
+            }
+          }
+          const idx = state.suppressed_topics.findIndex(
+            (x) => x.source === d.source && x.channel_id === d.channel_id && x.topic_key === d.topic_key
+          );
+          if (d.auto_suppressed) {
+            const item = {
+              source: d.source, channel_id: d.channel_id, topic_key: d.topic_key,
+              weight_bias: d.weight_bias, consecutive_suppress: d.consecutive_suppress, auto_suppressed: true,
+            };
+            if (idx >= 0) state.suppressed_topics[idx] = item;
+            else state.suppressed_topics.push(item);
+          } else if (idx >= 0) {
+            state.suppressed_topics.splice(idx, 1);
+          }
+          renderDecisions();
+          renderDeferredAndSuppressed();
+          renderMetrics();
+        } else if (t === "activity") {
+          state.activity_log.push(d);
+          if (state.activity_log.length > 160) state.activity_log.shift();
+          renderActivity();
+        }
+      };
+      ws.onclose = () => {
+        wsBadge.className = "badge warn";
+        wsBadge.innerHTML = `<span class="dot"></span>重连中...`;
+        setTimeout(connectWS, 1500);
+      };
+    }
+
+    // Initial hydration via REST + live WebSocket stream
+    fetch("/api/state").then((r) => r.json()).then(applySnapshot).catch(console.error);
+    connectWS();
+  </script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+"""ModelScope Studio & standalone ASGI entrypoint for Cool Breeze dual-mode dashboard.
+
+Defaults to safe zero-GPU `demo_replay` mode on `0.0.0.0:7860` (standard ModelScope
+Studio port) with per-visitor session isolation and local capture access disabled.
+
+When `COOL_BREEZE_MODE=local_live` is selected, host defaults strictly to loopback
+(`127.0.0.1`) unless `COOL_BREEZE_ALLOW_NON_LOOPBACK=1` is explicitly set.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent
+SRC_DIR = REPO_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from cool_breeze.web import DashboardConfig, create_app  # noqa: E402
+
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+_mode = os.environ.get("COOL_BREEZE_MODE", "demo_replay").strip()
+if _mode not in ("demo_replay", "local_live"):
+    _mode = "demo_replay"
+
+app = create_app(
+    DashboardConfig(
+        mode=_mode,  # type: ignore[arg-type]
+        repo_root=REPO_ROOT,
+        allow_local_captures=False,
+        local_base_url=os.environ.get("COOL_BREEZE_BASE_URL", "http://127.0.0.1:8080/v1"),
+        local_model=os.environ.get("COOL_BREEZE_MODEL", "Qwen3-4B-Instruct-2507-Q4_K_M"),
+    )
+)
+
+
+def resolve_bind_host(mode: str, env_host: str | None, *, allow_non_loopback: bool) -> str:
+    """Resolve bind host safely: `local_live` defaults to loopback and rejects public bind without opt-in."""
+    default_host = "127.0.0.1" if mode == "local_live" else "0.0.0.0"
+    host = (env_host or default_host).strip() or default_host
+    if mode == "local_live" and not allow_non_loopback and host.lower() not in _LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Refusing to bind local_live dashboard to non-loopback host {host!r} "
+            "without COOL_BREEZE_ALLOW_NON_LOOPBACK=1"
+        )
+    return host
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    allow_non_loopback = os.environ.get("COOL_BREEZE_ALLOW_NON_LOOPBACK", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    host = resolve_bind_host(
+        _mode,
+        os.environ.get("COOL_BREEZE_HOST"),
+        allow_non_loopback=allow_non_loopback,
+    )
+    port = int(os.environ.get("COOL_BREEZE_PORT", "7860"))
+    uvicorn.run(app, host=host, port=port, log_level="info")

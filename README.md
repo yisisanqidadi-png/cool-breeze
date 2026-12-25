@@ -187,6 +187,13 @@ uv run python scripts/record_live_trace.py --watch . --out-dir data/captures --p
 
 # 将多日采集的轨迹压缩空窗并归零至 t=0，直接投入离线回放与消融
 uv run python scripts/record_live_trace.py --rebase data/captures/capture_YYYYMMDD.jsonl --rebase-out data/captures/rebased.jsonl --max-gap-ms 15000
+
+# 7. 启动双模式实时抢占甘特看板（Sprint 3 Step 2：FastAPI + WebSocket，一套代码兼容创空间与本机真机）
+uv sync --extra live
+# 7a. 零 GPU 交互回放模式（魔搭创空间 / 本地离线消融演示，访问 http://127.0.0.1:7860/）
+uv run python scripts/run_dashboard.py --mode demo_replay --port 7860
+# 7b. 本机真机自用模式（直连 Arc 130T Qwen3-4B + Win32 专注态 + 工作区监听，默认严格绑定 127.0.0.1）
+uv run python scripts/run_dashboard.py --mode local_live --base-url http://127.0.0.1:8080/v1 --watch . --record
 ```
 
 如需连接本地 `llama.cpp` Vulkan / Ollama 端点（默认 `http://127.0.0.1:8080/v1`），请参考 [configs/local_ai_pc_225h.yaml](configs/local_ai_pc_225h.yaml)；确定性离线回放仿真配置位于 [configs/replay_sim.yaml](configs/replay_sim.yaml)，Sprint 0 迷你回放验证集位于 [datasets/mini_burst_preemption.jsonl](datasets/mini_burst_preemption.jsonl)。
@@ -198,6 +205,7 @@ uv run python scripts/record_live_trace.py --rebase data/captures/capture_YYYYMM
 ```text
 cool-breeze/
 ├── pyproject.toml                   # uv / ruff / pytest 项目配置
+├── app.py                           # 魔搭创空间一键部署 ASGI 入口（默认安全 demo_replay）
 ├── README.md                        # 中英双语开源说明与快速上手
 ├── docs/
 │   ├── ARCHITECTURE.md              # 详细架构、漏斗公式、抢占时序与评测方法论
@@ -212,6 +220,7 @@ cool-breeze/
 │   ├── demo_burst_preemption.py     # Sprint 1 v0.2 四路对比演示脚本
 │   ├── run_breezebench.py           # Sprint 2 BreezeBench-v1 五场景全量消融 CLI
 │   ├── record_live_trace.py         # Sprint 3 Step 1 本地只读信号采集、脱敏录制与轨迹归零 CLI
+│   ├── run_dashboard.py             # Sprint 3 Step 2 双模式实时抢占甘特看板 CLI
 │   └── verify_live_preemption.py    # Arc 130T / Ollama 真机单槽位抢占与联调压测脚本
 ├── src/cool_breeze/
 │   ├── core/                        # schemas.py, memory_types.py, clock.py, bus.py, runtime.py
@@ -220,9 +229,9 @@ cool-breeze/
 │   ├── memory/                      # store.py, working_memory.py, preference.py (SQLite WAL+FTS5)
 │   ├── llm/                         # base.py, openai_compat.py, sim_provider.py
 │   ├── eval/                        # BreezeBench-v1 评测指标、场景生成、基线与报告导出 (v0.3已实现)
-│   ├── adapters/                    # 只读本地适配器（Win32 专注态、工作区/Git、本地 Webhook、脱敏录制器 · Step 1已实现）
-│   └── web/                         # FastAPI + WebSocket 双模式可观测看板 (Sprint 3 Step 2)
-└── tests/                           # 单元测试、竞态抢占、记忆持久化、BreezeBench 与适配器回归测试 (224 passed)
+│   ├── adapters/                    # 只读本地适配器（Win32 专注态、工作区/Git、本地 Webhook、脱敏录制器）
+│   └── web/                         # FastAPI + WebSocket 双模式实时抢占甘特看板（多访客会话隔离 · 已实现）
+└── tests/                           # 全套单元、抢占、记忆、BreezeBench、适配器与看板回归测试 (227 passed)
 ```
 
 ---
@@ -234,8 +243,9 @@ cool-breeze/
 | **Sprint 0（立项原型 · 已完成）** | 2026/12/23 – 2027/01/10 | 冻结 Pydantic 核心契约与 Clock 抽象；打通 `EventBus` + `L0Coalescer` + `PreemptivePool` 流式抢占；完成 `ThrottledSimProvider` / `OpenAICompatProvider` 与 520 条 `mini_burst_preemption.jsonl` 三路对比 Demo |
 | **Sprint 1（异构漏斗与记忆 · 已完成）** | 2027/01/11 – 2027/02/05 | 落地 L1 四分量 CPU/NPU 轻量语义初筛、SQLite WAL/FTS5 双层记忆与反馈降权、L2 跨源决策与专注态延后回滚机制、四路 Arc 130T 校准回放验证与全套 P1 加固回归测试 |
 | **Sprint 2（基准与消融评测 · 已完成）** | 2027/02/06 – 2027/02/22 | 构建并开源 5 场景回放基准 **`BreezeBench-v1`**（`S1`–`S5` + 反馈边车），完成 `B0`/`B1`/`B2a`/`B2b`/`B3`/`B4` 全量消融、隐私传递污点隔离与 215 项回归测试 |
-| **Sprint 3 Step 1（自用只读采集 · 已完成）** | 2027/02/23 – 进行中 | 落地纯标准库 Windows 前台专注度只读适配器（零 IM 抓取、原始标题不落盘）、工作区/Git 监控（`watchdog` + 轮询双后端）、本地回环 Webhook 接入、PII/密钥脱敏与单调 JSONL 录制/归零流水线（`record_live_trace.py`） |
-| **Sprint 3 Step 2 + 2B-Lite（看板与 NPU 消融 · 下一站）** | 2027/02/26 – 2027/03 上旬 | 结合真实采集语料完成可选 `[neural]` OpenVINO NPU / ONNX CPU 轻量 Embedding 消融；交付双模式 FastAPI + WebSocket 实时抢占甘特看板（本地真机自用 + 魔搭创空间交互演示），完成 GitHub 与魔搭双向终版开源 |
+| **Sprint 3 Step 1（自用只读采集 · 已完成）** | 2027/02/23 | 落地纯标准库 Windows 前台专注度只读适配器（零 IM 抓取、原始标题不落盘）、工作区/Git 监控（`watchdog` + 轮询双后端）、本地回环 Webhook 接入、PII/密钥脱敏与单调 JSONL 录制/归零流水线（`record_live_trace.py`） |
+| **Sprint 3 Step 2（双模式实时看板 · 已完成）** | 2027/02/25 | 交付零外部 CDN 依赖的 FastAPI + WebSocket 实时抢占甘特看板（[app.py](app.py) / [run_dashboard.py](scripts/run_dashboard.py)）：实时单槽位抢占甘特图、L0/L1/L2 漏斗遥测、P0 对话插队抢占、专注态延后冲刷与「有用/稍后/降权」闭环反馈，支持 `demo_replay`（多访客会话隔离、创空间直出）与 `local_live`（默认严格绑定回环、SQLite 重启回填）双模式 |
+| **2B-Lite & 终版交付（NPU 消融与创空间发布 · 下一站）** | 2027/02/26 – 2027/03 上旬 | 待积累多日真实脱敏轨迹后，落地可选 `[neural]` OpenVINO Intel AI Boost NPU / ONNX INT8 `bge-small-zh-v1.5` 完成词法 vs 神经 L1 实证消融，并完成魔搭创空间上线与 GitHub 双向终版开源 |
 
 ---
 

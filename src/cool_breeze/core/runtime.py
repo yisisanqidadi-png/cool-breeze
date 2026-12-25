@@ -301,6 +301,8 @@ class CoolBreezeRuntime:
         on_decision: Callable[[L2Outcome], Awaitable[None] | None] | None = None,
         on_deferred_flush: Callable[[list[DeferredAlert]], Awaitable[None] | None] | None = None,
         on_slot_event: Callable[[SlotEvent], None] | None = None,
+        on_l1_eval: Callable[[L1Evaluation], Awaitable[None] | None] | None = None,
+        on_focus_change: Callable[[FocusState, RawEvent], None] | None = None,
     ) -> None:
         self.clock = clock
         self.provider = provider
@@ -381,6 +383,8 @@ class CoolBreezeRuntime:
         self._on_result = on_result
         self._on_decision = on_decision
         self._on_deferred_flush = on_deferred_flush
+        self._on_l1_eval = on_l1_eval
+        self._on_focus_change = on_focus_change
         self._lifecycle_lock = asyncio.Lock()
         self._state = RuntimeLifecycleState.IDLE
         self._funnel_task: asyncio.Task[None] | None = None
@@ -550,8 +554,13 @@ class CoolBreezeRuntime:
                         sub.cancel()
                 await asyncio.gather(sleep_task, wake_task, return_exceptions=True)
 
-    def _handle_focus_change(self, state: FocusState, _event: RawEvent) -> None:
+    def _handle_focus_change(self, state: FocusState, event: RawEvent) -> None:
         self.focus_state = state
+        if self._on_focus_change is not None:
+            try:
+                self._on_focus_change(state, event)
+            except Exception as exc:
+                self.errors.append(exc)
         if self.l2_decider is not None and state == FocusState.IDLE:
             self._reset_deferred_backoff()
             try:
@@ -656,6 +665,13 @@ class CoolBreezeRuntime:
         if self._sprint1_enabled and self.l1_scorer is not None and self.l2_decider is not None:
             l1_eval = self.l1_scorer.score(episode, now_ms=self.clock.now_ms())
             self.l1_evaluations.append(l1_eval)
+            if self._on_l1_eval is not None:
+                try:
+                    maybe_l1 = self._on_l1_eval(l1_eval)
+                    if inspect.isawaitable(maybe_l1):
+                        await maybe_l1
+                except Exception as exc:
+                    self.errors.append(exc)
             if not l1_eval.should_escalate:
                 return
             scored_ep = l1_eval.episode
