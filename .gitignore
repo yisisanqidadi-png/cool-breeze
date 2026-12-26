@@ -10,22 +10,41 @@ build/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
 
-# Local runtime state & secrets
+# Local runtime state, captures & secrets
 data/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 .env
 .env.local
+.env.*
+!.env.example
+*.pem
+*.key
 logs/
 *.log
 
-# OS / IDE
+# Large local model weights (GGUF / ONNX / OpenVINO)
+models/
+*.gguf
+*.onnx
+*.onnx.data
+*.safetensors
+*.bin
+
+# OS / IDE / temp files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+*.tmp
+*.bak
+tmp/
 
 # Temporary review / scratch outputs
 .codex_review_*.md

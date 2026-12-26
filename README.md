@@ -4,14 +4,15 @@
 *低并发本地模型下的事件驱动 Personal Agent 框架与高频信号处理（ModelScope AIHT2027 Track 5.1）*
 
 [![Version: v0.3.0](https://img.shields.io/badge/Version-v0.3.0-0EA5E9)](pyproject.toml)
+[![CI](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml/badge.svg)](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 [![Track: AIHT2027 5.1](https://img.shields.io/badge/ModelScope-AIHT2027%20Track%205.1-624AFF)](https://modelscope.cn/)
 [![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T-0071C5)](https://www.intel.com/)
 [![Tests: 227 passed](https://img.shields.io/badge/Tests-227%20passed-22C55E)](tests/)
 
-> **GitHub 仓库**: `https://github.com/<your-org>/cool-breeze`（报名建仓后替换为你的真实地址）  
-> **魔搭社区（ModelScope）创空间**: `https://modelscope.cn/studios/<your-org>/cool-breeze`（直接上传本仓根目录 `app.py` + `requirements.txt` 即可上线交互演示）  
+> **GitHub 仓库**: [https://github.com/yisisanqidadi-png/cool-breeze](https://github.com/yisisanqidadi-png/cool-breeze)  
+> **魔搭社区（ModelScope）创空间**: 待上线（直接部署本仓根目录 `Dockerfile` / `app.py` + `requirements.txt` 即可上线零 GPU 交互演示）  
 > **AIHT2027 报名材料速查包**: [docs/REGISTRATION_KIT.md](docs/REGISTRATION_KIT.md)
 
 ---
@@ -168,7 +169,7 @@ Cool Breeze 针对主流消费级 AI PC 的**端侧异构零争抢**协同而设
 
 ```bash
 # 1. 克隆仓库并安装开发依赖
-git clone https://github.com/<your-org>/cool-breeze.git
+git clone https://github.com/yisisanqidadi-png/cool-breeze.git
 cd cool-breeze
 uv sync --extra dev
 
@@ -210,6 +211,8 @@ uv run python scripts/run_dashboard.py --mode local_live --base-url http://127.0
 ```text
 cool-breeze/
 ├── LICENSE                          # Apache License 2.0 开源协议
+├── .github/workflows/ci.yml         # GitHub Actions 自动化 Lint + Pytest (3.11/3.12)
+├── Dockerfile                       # 魔搭创空间 / 容器化一键部署镜像配置
 ├── pyproject.toml                   # uv / ruff / pytest 项目配置 (v0.3.0)
 ├── requirements.txt                 # 魔搭创空间一键部署依赖清单
 ├── app.py                           # 魔搭创空间一键部署 ASGI 入口（默认安全 demo_replay）
