@@ -2,7 +2,7 @@
 
 本文档阐述 **Cool Breeze**（AIHT2027 课题 5.1：低并发模型下的事件驱动 Personal Agent 框架与高频信号处理）的端到端系统设计、数学模型、并发抢占机制、存储结构与评测方法论。
 
-> **实现边界说明**：本文档同时涵盖 **Sprint 0 v0.1 已落地内核**（`schemas`/`clock`/`bus`/`l0_coalescer`/`priority_queue`/`preemptive_pool`/`sim_provider`/`openai_compat` 及 Arc 130T 真机单槽位实测）、**Sprint 1 v0.2 核心架构与冻结契约**（[src/cool_breeze/core/memory_types.py](../src/cool_breeze/core/memory_types.py) 记忆/偏好协议、L1 四分量 CPU/NPU 初筛、SQLite WAL + FTS5 CJK 二元分词索引、L2 跨源决策与礼仪状态机），以及 **Sprint 2 `BreezeBench-v1` 全量评测规划**。各章节均已明确标注对应阶段。
+> **实现边界说明（v0.3.0）**：本文档完整覆盖 **Sprint 0 v0.1 抢占调度内核**、**Sprint 1 v0.2 全漏斗与 SQLite WAL/FTS5 记忆闭环**、**Sprint 2 v0.3 `BreezeBench-v1` 五场景 × 六基线消融基准与隐私传递污点隔离**，以及 **Sprint 3 Step 1 & 2 零侵入本地只读适配器、脱敏录制器与双模式 FastAPI/WebSocket 实时抢占看板**。所有核心模块均已落地并通过 227 项自动化回归测试与 Intel Arc 130T 真机实测。
 
 ---
 
@@ -167,16 +167,17 @@ sequenceDiagram
 - 检索优先级：`retrieve_related` 在 `working_window_ms`（如回放默认 `3,600,000 ms`，本地配置 `1,800,000 ms`）内综合实体重合度与 FTS5 BM25 相关性，优先返回 `is_cross_source=True` 的跨源命中。
 
 ```sql
--- 1. 短期工作记忆滑窗：支撑跨源因果关联与实体追踪（运行时持久化 DB 自动分配会话前缀避免重启冲突）
+-- 1. 短期工作记忆滑窗：支撑跨源因果关联、实体追踪与传递隐私污点隔离（旧库迁移保守 DEFAULT 1）
 CREATE TABLE IF NOT EXISTS working_episodes (
-    episode_id      TEXT PRIMARY KEY,
-    source          TEXT NOT NULL,
-    channel_id      TEXT NOT NULL,
-    timestamp_ms    INTEGER NOT NULL,
-    summary         TEXT NOT NULL,
-    entities_json   TEXT NOT NULL,
-    search_tokens   TEXT NOT NULL,
-    urgency         INTEGER NOT NULL
+    episode_id        TEXT PRIMARY KEY,
+    source            TEXT NOT NULL,
+    channel_id        TEXT NOT NULL,
+    timestamp_ms      INTEGER NOT NULL,
+    summary           TEXT NOT NULL,
+    entities_json     TEXT NOT NULL,
+    search_tokens     TEXT NOT NULL,
+    urgency           INTEGER NOT NULL,
+    privacy_sensitive INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS working_episodes_time ON working_episodes(timestamp_ms);
 
@@ -333,5 +334,23 @@ stateDiagram-v2
 | **B4 Hybrid Spillover（可选拓展）** | 在 B3 基础上启用非敏感负载高水位云端溢流对比，含工作记忆敏感透传与本地槽位分区（严格校验 `privacy_leaked_calls == 0`） | 已落地（Sprint 2） |
 
 **核心量化指标**：提醒 Precision / Recall / F1、专注态误打断率（False Interruption Rate）、延后召回率、`P0`/`GT 急事` 端到端 P50/P95/P99 延迟、L2 调用压缩比与 Token 节省率、云端溢流比与隐私泄漏次数。
+
+---
+
+## 7. 本地零侵入只读采集与双模式实时看板（Sprint 3 Step 1 & 2 · 已落地）
+
+### 7.1 零侵入本地只读适配器与脱敏录制（`src/cool_breeze/adapters/`）
+
+坚持**绝不 Hook 或抓取 QQ/微信客户端、绝不落盘原始窗口标题**的隐私边界：
+- **`WindowsFocusAdapter`**（[win_focus.py](../src/cool_breeze/adapters/win_focus.py)）：纯标准库 `ctypes` 调用 Win32 `GetForegroundWindow` / `QueryFullProcessImageNameW` / `GetLastInputInfo`（兼容 32 位 `GetTickCount` 49.7 天回绕），仅在内存中识别会议/敏感标签，落盘仅保留 `focus_state` 与规范化进程类别，并通过迟滞防抖过滤短暂 Alt-Tab 抖动。
+- **`WorkspaceWatchAdapter`**（[workspace_watch.py](../src/cool_breeze/adapters/workspace_watch.py)）：`watchdog` 原生事件 + 纯标准库 `os.scandir` 轮询双后端，支持层级 Git 分支切换识别、大目录截断防误判删除、敏感文件名（`.env`/`*secret*`）自动掩码与录制输出目录自动排除。
+- **`LocalWebhookAdapter`**（[webhook_ingress.py](../src/cool_breeze/adapters/webhook_ingress.py)）：默认严格绑定 `127.0.0.1` 的零依赖 HTTP JSON 入口，支持常量时间 Token 鉴权与原子批量时间戳越界校验。
+- **`TraceAnonymizer` & `TraceRecorder`**（[privacy.py](../src/cool_breeze/adapters/privacy.py)、[recorder.py](../src/cool_breeze/adapters/recorder.py)）：支持中文邻接邮箱/IP/手机号、带引号凭据、嵌套元数据敏感键、非法 URL 与仓库名一致性脱敏；录制时强制单调递增时间戳、按天/大小轮转与重启断点续写，并提供 `rebase_trace_timestamps()` 将多日真实轨迹压缩归零至 `t=0` 反哺回放与后续 **2B-Lite** NPU 消融。
+
+### 7.2 双模式 FastAPI + WebSocket 实时抢占甘特看板（`src/cool_breeze/web/` & `app.py`）
+
+一套零外部 CDN 依赖的代码同时支撑两种运行形态：
+- **`demo_replay` 模式**（魔搭创空间默认入口 [app.py](../app.py)）：零 GPU 运行 `ScaledClock` + Arc 130T 校准仿真器，支持 S1–S5（含 S5 投递后自动反馈钩子）实时播放、现场切换抢占（B3 vs B2a）与 L1（B3 vs B2b）开关、随时 P0 插话观测抢占甘特切点，并为每位浏览器访客提供基于 `HttpOnly` Cookie 的**独立隔离会话**。
+- **`local_live` 模式**（本机自用 [scripts/run_dashboard.py](../scripts/run_dashboard.py)）：默认严格绑定 `127.0.0.1` 并实施 WebSocket 同源 `Origin` 校验，直连本地 `OpenAICompatProvider`、自动回填持久化 SQLite 待冲刷队列与已静默主题，并支持离线冲刷摘要保留与本地推理断连 `503` 降级提示。
 
 真机本地运行配置模板请参阅 [configs/local_ai_pc_225h.yaml](../configs/local_ai_pc_225h.yaml)。

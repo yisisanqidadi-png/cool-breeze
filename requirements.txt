@@ -1,0 +1,7 @@
+# Runtime requirements for ModelScope Studio (`app.py`) and local live dashboard
+pydantic>=2.7.0
+httpx>=0.27.0
+pyyaml>=6.0.1
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+watchdog>=5.0.0
