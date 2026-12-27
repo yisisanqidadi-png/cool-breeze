@@ -20,7 +20,7 @@ pretty_name: BreezeBench-v2
 # BreezeBench-v2 — 高频多模态异步信号与低并发 Personal Agent 评测基准
 
 > **所属项目**: [Cool Breeze (GitHub)](https://github.com/yisisanqidadi-png/cool-breeze) · **赛道**: ModelScope AIHT2027 Track 5.1 · **协议**: Apache-2.0  
-> **在线交互创空间**: `[上线后填入你的 ModelScope Studio URL]`
+> **在线交互创空间**: [https://modelscope.cn/studios/star1794/Coolbrezze](https://modelscope.cn/studios/star1794/Coolbrezze)
 
 ## 1. 数据集简介
 

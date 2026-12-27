@@ -24,14 +24,14 @@
 ```powershell
 # 在 d:\魔搭\cool-breeze 目录下执行
 # 1. 添加魔搭创空间远端（首次配置）
-git remote add modelscope https://www.modelscope.cn/studios/<YOUR_MS_USER>/<YOUR_STUDIO_NAME>.git
+git remote add modelscope https://www.modelscope.cn/studios/star1794/Coolbrezze.git
 
 # 2. 先确认不包含任何隐私数据（data/captures 与 *.db 不得出现在 git ls-files 中）
 git ls-files data/
 
-# 3. 推送主分支到 GitHub 与 魔搭创空间（按你的发布节奏手动执行）
+# 3. 推送主分支到 GitHub 与 魔搭创空间（魔搭默认分支为 master）
 git push origin main
-git push modelscope main
+git push modelscope studio-deploy:master
 ```
 
 ### 1.4 创空间上线后 60 秒验收清单
@@ -86,4 +86,5 @@ git push origin master
 - **四模态 + 自然语言改规则**：选择 `S6_multimodal_chat_rules` 或 `multimodal_demo_v1`，在对话中输入“静默 #marketing-bot 30分钟”或“重点关注 支付网关”，观察规则即刻在 L0/L1 零 Token 生效与一键撤销；
 - **核心量化成果**：原版 `BreezeBench-v1 (S1–S5)` **Token -82.4%（≥80% 达标）**、`F1 = 1.00`、`FIR = 0.0%`；`BreezeBench-v2 (S1–S7)` **Token -84.6%** 含诚实 Failure Case Analysis；Intel Arc 130T 真机单槽位 `P0` 排队 **`10,498 ms → 3.0 ms`**。
 - **GitHub 源码**：https://github.com/yisisanqidadi-png/cool-breeze
+- **魔搭创空间**：https://modelscope.cn/studios/star1794/Coolbrezze
 ```

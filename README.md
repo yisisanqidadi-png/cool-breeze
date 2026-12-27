@@ -10,9 +10,10 @@
 [![Track: AIHT2027 5.1](https://img.shields.io/badge/ModelScope-AIHT2027%20Track%205.1-624AFF)](https://modelscope.cn/)
 [![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T-0071C5)](https://www.intel.com/)
 [![Tests: 253 passed](https://img.shields.io/badge/Tests-253%20passed-22C55E)](tests/)
+[![ModelScope Studio](https://img.shields.io/badge/ModelScope-Live%20Studio-624AFF)](https://modelscope.cn/studios/star1794/Coolbrezze)
 
 > **GitHub 仓库**: [https://github.com/yisisanqidadi-png/cool-breeze](https://github.com/yisisanqidadi-png/cool-breeze)  
-> **魔搭社区（ModelScope）创空间 / 数据集**: 部署操作见 [docs/MODELSCOPE_RELEASE_KIT.md](docs/MODELSCOPE_RELEASE_KIT.md)（上线后填入双向链接）  
+> **魔搭社区（ModelScope）在线创空间**: [https://modelscope.cn/studios/star1794/Coolbrezze](https://modelscope.cn/studios/star1794/Coolbrezze)（零 GPU 实时抢占甘特看板 · 支持 `S1`–`S7` + 四模态 + Chat 动态规则）  
 > **1 页开题 Proposal**: [docs/PROPOSAL_AIHT2027_5_1.md](docs/PROPOSAL_AIHT2027_5_1.md) · **3 分钟演示脚本**: [docs/DEMO_VIDEO_SCRIPT.md](docs/DEMO_VIDEO_SCRIPT.md) · **外部 Agent 桥接**: [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)  
 > **基准报告**: [BreezeBench-v1 (S1–S5)](docs/BREEZEBENCH_V1_REPORT.md) · [BreezeBench-v2 (S1–S7 + Failure Case Analysis + Real 2-Day Capture)](docs/BREEZEBENCH_V2_REPORT.md)  
 > **AIHT2027 报名材料速查包**: [docs/REGISTRATION_KIT.md](docs/REGISTRATION_KIT.md) · **v0.4 规范**: [docs/V04_SPEC.md](docs/V04_SPEC.md)

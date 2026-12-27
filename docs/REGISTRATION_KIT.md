@@ -14,8 +14,8 @@
 - **当前版本**：`v0.4.0`（250+ 项自动化回归测试全绿，Ruff 零告警）
 - **开源与演示链接**：
   - GitHub 代码仓库：`https://github.com/yisisanqidadi-png/cool-breeze`
-  - 魔搭创空间（ModelScope Studio）：`[填入你的魔搭创空间 URL]`
-  - 魔搭数据集（`BreezeBench-v2`）：`[填入你的魔搭数据集 URL]`
+  - 魔搭创空间（ModelScope Studio）：`https://modelscope.cn/studios/star1794/Coolbrezze`
+  - 魔搭数据集（`BreezeBench-v2`）：可按 [docs/MODELSCOPE_RELEASE_KIT.md](MODELSCOPE_RELEASE_KIT.md) 上传 `datasets/breezebench_v2/` 后补充链接
   - 1 页开题方案书：[docs/PROPOSAL_AIHT2027_5_1.md](PROPOSAL_AIHT2027_5_1.md)
   - 3 分钟演示视频脚本：[docs/DEMO_VIDEO_SCRIPT.md](DEMO_VIDEO_SCRIPT.md)
 - **实测参考硬件**：Intel Core Ultra 5 225H（14C/14T）+ 32GB LPDDR5-8000 + Intel Arc 130T 16GB iGPU（Vulkan `Qwen3-4B-Instruct-2507-Q4_K_M`）+ Intel AI Boost NPU

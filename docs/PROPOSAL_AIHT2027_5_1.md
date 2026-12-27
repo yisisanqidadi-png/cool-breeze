@@ -1,7 +1,7 @@
 # Cool Breeze：低并发本地模型下的事件驱动 Personal Agent 框架与高频信号处理
 
 **ModelScope AIHT2027 Track 5.1 开题与终版技术方案书（1-Page Proposal）**  
-**版本**: `v0.4.0` · **开源协议**: Apache-2.0 · **GitHub**: `https://github.com/yisisanqidadi-png/cool-breeze` · **ModelScope Studio / Dataset**: `[待填入你的魔搭创空间与数据集链接]`
+**版本**: `v0.4.0` · **开源协议**: Apache-2.0 · **GitHub**: `https://github.com/yisisanqidadi-png/cool-breeze` · **ModelScope Studio**: `https://modelscope.cn/studios/star1794/Coolbrezze`
 
 ---
 
