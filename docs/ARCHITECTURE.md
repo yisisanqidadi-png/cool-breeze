@@ -2,7 +2,7 @@
 
 本文档阐述 **Cool Breeze**（AIHT2027 课题 5.1：低并发模型下的事件驱动 Personal Agent 框架与高频信号处理）的端到端系统设计、数学模型、并发抢占机制、存储结构与评测方法论。
 
-> **实现边界说明（v0.3.0）**：本文档完整覆盖 **Sprint 0 v0.1 抢占调度内核**、**Sprint 1 v0.2 全漏斗与 SQLite WAL/FTS5 记忆闭环**、**Sprint 2 v0.3 `BreezeBench-v1` 五场景 × 六基线消融基准与隐私传递污点隔离**，以及 **Sprint 3 Step 1 & 2 零侵入本地只读适配器、脱敏录制器与双模式 FastAPI/WebSocket 实时抢占看板**。所有核心模块均已落地并通过 227 项自动化回归测试与 Intel Arc 130T 真机实测。
+> **实现边界说明（v0.4.0）**：本文档完整覆盖 **Sprint 0–2 抢占调度、全漏斗与 SQLite WAL/FTS5 记忆闭环**，以及 **v0.4.0 四大新增能力**：① P0 实况接地与 Chat 自然语言动态规则引擎（`dynamic_rules` 持久化 + 一键撤销 + `urgency=5` 护栏）；② 四模态双模式只读适配器（`device_telemetry` / `audio_voice` / `camera_vision` + 智能眼镜回放）；③ 专注态自适应 L0 滑窗与紧凑 L2 上下文（原版 `S1`–`S5` Token 节省 **`-82.4% ≥ 80%`**）、`2B-Lite` 三层神经 L1 后端（OpenVINO NPU → ONNX CPU INT8 → 词法）与 `BreezeBench-v2`（`S6`/`S7` Failure Case Analysis + 825 条真实两日轨迹评测）；④ 统一 `cool-breeze` CLI/Daemon 入口与外部 Agent 桥接方案（见 [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)）。
 
 ---
 
@@ -13,7 +13,7 @@
 ### 核心对象流转生命周期
 
 1. **`RawEvent`（适配器边界归一化事件）**：  
-   由输入适配器产出的不可变事实单元（`frozen=True`），包含 `event_id`、`timestamp_ms`、`source`（`im_group` / `email` / `calendar` / `workspace` / `focus_state` / `fg_chat` / `webhook`）、`channel_id`、`sender`、`content` 及结构化 `metadata`。
+   由输入适配器产出的不可变事实单元（`frozen=True`），包含 `event_id`、`timestamp_ms`、`source`（10 类标准来源：`im_group` / `email` / `calendar` / `workspace` / `focus_state` / `fg_chat` / `webhook` / `device_telemetry` / `audio_voice` / `camera_vision`）、`channel_id`、`sender`、`content` 及结构化 `metadata`。
 2. **`EventEpisode`（L0 聚合与 L1 打分单元）**：  
    L0 按 `(source, channel_id)` 滑窗压缩后生成，携带 `episode_id`、`window_start_ms` / `window_end_ms`、`event_ids`、`merged_text`、`raw_count`、初始调度优先级 `priority`（`P0_FOREGROUND` .. `P3_DIGEST`）、L1 评分 `l1_score` 与快通标志 `fast_tracked`。
 3. **`LLMRequest` / `LLMChunk` / `LLMResult`（调度与流式推理单元）**：  
@@ -58,11 +58,16 @@ flowchart LR
    $$
    (n_k \ge W_{\max\_\text{events}}) \;\lor\; (t_{\text{now}} - t_{\text{start}} \ge W_{\max\_\text{ms}}) \;\lor\; (t_{\text{now}} - t_{\text{last}} \ge W_{\text{idle\_ms}})
    $$
-   默认参数：$W_{\text{idle\_ms}} = 12{,}000\text{ ms}$，$W_{\max\_\text{ms}} = 30{,}000\text{ ms}$，$W_{\max\_\text{events}} = 20$。
+   默认参数：空闲态 $W_{\text{idle\_ms}} = 12{,}000\text{ ms}$、$W_{\max\_\text{ms}} = 30{,}000\text{ ms}$；**v0.4 专注态自适应长滑窗**（`deep_work` / `in_meeting` 期间允许更充分合并非紧急事件）：$W_{\text{busy\_idle\_ms}} = 20{,}000\text{ ms}$、$W_{\text{busy\_max\_ms}} = 38{,}000\text{ ms}$，$W_{\max\_\text{events}} = 20$。同时接入 `DynamicRuleStore`，对用户通过 Chat 静默的频道/来源/主题在 L0 层零 Token 拦截（`urgency=5` 强急事安全护栏自动穿透软静音）。
 
-### 2.2 L1：轻量语义初筛（Sprint 1 v0.2 · CPU / Intel AI Boost NPU，`< 1ms–20ms`，0 iGPU 占用）
+### 2.2 L1：轻量语义初筛与 `2B-Lite` 三层神经后端（CPU / Intel AI Boost NPU，0 iGPU 占用）
 
-L1 在独立的 CPU 或 Intel AI Boost NPU 上运行，与 L2 主模型彻底解耦（零 iGPU 显存与执行队列争抢）。通过可插拔 `EmbeddingBackend` 协议（默认零外部依赖的 `BilingualLexicalBackend`，基于小写 ASCII/数字词元 + CJK 字符二元切分的混合余弦相似度，CPU 单次打分 `< 1 ms`；可无缝替换为 ONNX Runtime / OpenVINO `bge-small-zh-v1.5-onnx`），计算 `EventEpisode` 的四分量加权相关性得分 $S_{L1}(E) \in [0, 1]$：
+L1 在独立的 CPU 或 Intel AI Boost NPU 上运行，与 L2 主模型彻底解耦（零 iGPU 显存与执行队列争抢）。通过可插拔 `EmbeddingBackend` 协议，默认采用零外部依赖的 `BilingualLexicalBackend`（CPU 单次打分 `< 1 ms`），同时提供 **`2B-Lite` 可选 `[neural]` 后端**（[src/cool_breeze/funnel/neural_backend.py](../src/cool_breeze/funnel/neural_backend.py)），按三层零争抢策略自动降级：
+1. **Tier 1 (`openvino_npu`)**：显式限定 `device_name="NPU"`（严禁 `"GPU"`/`"AUTO"`），在 Intel AI Boost NPU 上运行 `BAAI/bge-small-zh-v1.5`；
+2. **Tier 2 (`onnx_cpu`)**：显式限定 `providers=["CPUExecutionProvider"]` 运行 INT8 ONNX 模型；
+3. **Tier 3 (`lexical_fallback`)**：缺少可选依赖或本地权重时诚实降级为 `BilingualLexicalBackend` 并透出完整诊断信息。
+
+综合计算 `EventEpisode` 的四分量加权相关性得分 $S_{L1}(E) \in [0, 1]$：
 
 $$
 S_{L1}(E) = \text{clip}_{[0,1]}\Big(
@@ -243,6 +248,19 @@ CREATE TABLE IF NOT EXISTS deferred_alerts (
 );
 CREATE INDEX IF NOT EXISTS pending_alerts_time
     ON deferred_alerts(deferred_at_ms) WHERE flushed = 0;
+
+-- 5. Chat 自然语言动态规则持久化表（v0.4 新增：支持频道/来源/主题静默、关注词与 VIP 提权、TTL 与强制静音标记）
+CREATE TABLE IF NOT EXISTS dynamic_rules (
+    rule_id       TEXT PRIMARY KEY,
+    kind          TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    source        TEXT,
+    force_mute    INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    expires_at_ms INTEGER,
+    active        INTEGER NOT NULL DEFAULT 1,
+    note          TEXT NOT NULL DEFAULT ''
+);
 ```
 
 ### 4.3 提醒质量与专注态状态机
@@ -345,12 +363,19 @@ stateDiagram-v2
 - **`WindowsFocusAdapter`**（[win_focus.py](../src/cool_breeze/adapters/win_focus.py)）：纯标准库 `ctypes` 调用 Win32 `GetForegroundWindow` / `QueryFullProcessImageNameW` / `GetLastInputInfo`（兼容 32 位 `GetTickCount` 49.7 天回绕），仅在内存中识别会议/敏感标签，落盘仅保留 `focus_state` 与规范化进程类别，并通过迟滞防抖过滤短暂 Alt-Tab 抖动。
 - **`WorkspaceWatchAdapter`**（[workspace_watch.py](../src/cool_breeze/adapters/workspace_watch.py)）：`watchdog` 原生事件 + 纯标准库 `os.scandir` 轮询双后端，支持层级 Git 分支切换识别、大目录截断防误判删除、敏感文件名（`.env`/`*secret*`）自动掩码与录制输出目录自动排除。
 - **`LocalWebhookAdapter`**（[webhook_ingress.py](../src/cool_breeze/adapters/webhook_ingress.py)）：默认严格绑定 `127.0.0.1` 的零依赖 HTTP JSON 入口，支持常量时间 Token 鉴权与原子批量时间戳越界校验。
-- **`TraceAnonymizer` & `TraceRecorder`**（[privacy.py](../src/cool_breeze/adapters/privacy.py)、[recorder.py](../src/cool_breeze/adapters/recorder.py)）：支持中文邻接邮箱/IP/手机号、带引号凭据、嵌套元数据敏感键、非法 URL 与仓库名一致性脱敏；录制时强制单调递增时间戳、按天/大小轮转与重启断点续写，并提供 `rebase_trace_timestamps()` 将多日真实轨迹压缩归零至 `t=0` 反哺回放与后续 **2B-Lite** NPU 消融。
+- **`TraceAnonymizer` & `TraceRecorder`**（[privacy.py](../src/cool_breeze/adapters/privacy.py)、[recorder.py](../src/cool_breeze/adapters/recorder.py)）：支持中文邻接邮箱/IP/手机号、带引号凭据、嵌套元数据敏感键、非法 URL 与仓库名一致性脱敏，并自动剥离音视频/截图原始二进制载荷（`raw_audio` / `pcm_bytes` / `raw_frame` / `image_bytes` / `screenshot_bytes`）；录制时强制单调递增时间戳、按天/大小轮转与重启断点续写，并在 `stop()` 时基于全量文件序列生成一致的 `summary.json`（保留 `last_session` 增量统计）；同时提供容错 `merge_and_rebase_traces()` 跳过异常中断残留半行并压缩多日空窗归零至 `t=0`。
+- **硬件与多模态双模式适配器（v0.4 Step 2）**：
+  - **`SystemTelemetryAdapter`**（[system_telemetry.py](../src/cool_breeze/adapters/system_telemetry.py)）：零依赖 Win32 `ctypes` / procfs / 可选 `psutil` 1Hz 采样 CPU、内存与电池，内置死区滞回防抖；
+  - **`AudioVoiceAdapter`**（[audio_voice.py](../src/cool_breeze/adapters/audio_voice.py)）：纯 Python RMS dBFS VAD + 可选 CPU `faster-whisper` 语音转写，默认标记 `privacy_sensitive=True`；
+  - **`CameraVisionAdapter`**（[camera_vision.py](../src/cool_breeze/adapters/camera_vision.py)）：纯 CPU `160×120` 帧差检测 + `WearableGlassesReplayProbe` 智能眼镜视觉事件回放协议。
 
-### 7.2 双模式 FastAPI + WebSocket 实时抢占甘特看板（`src/cool_breeze/web/` & `app.py`）
+### 7.2 双模式看板、Chat 实况接地与统一 CLI（`web/`、`cli.py` & `app.py`）
 
-一套零外部 CDN 依赖的代码同时支撑两种运行形态：
-- **`demo_replay` 模式**（魔搭创空间默认入口 [app.py](../app.py)）：零 GPU 运行 `ScaledClock` + Arc 130T 校准仿真器，支持 S1–S5（含 S5 投递后自动反馈钩子）实时播放、现场切换抢占（B3 vs B2a）与 L1（B3 vs B2b）开关、随时 P0 插话观测抢占甘特切点，并为每位浏览器访客提供基于 `HttpOnly` Cookie 的**独立隔离会话**。
-- **`local_live` 模式**（本机自用 [scripts/run_dashboard.py](../scripts/run_dashboard.py)）：默认严格绑定 `127.0.0.1` 并实施 WebSocket 同源 `Origin` 校验，直连本地 `OpenAICompatProvider`、自动回填持久化 SQLite 待冲刷队列与已静默主题，并支持离线冲刷摘要保留与本地推理断连 `503` 降级提示。
+- **`demo_replay` 模式**（魔搭创空间默认入口 [app.py](../app.py)）：零 GPU 运行 `ScaledClock` + Arc 130T 校准仿真器，支持 S1–S5 与四模态演示流实时播放、P0 Chat 实况接地提问与自然语言实时改规则（附一键撤销与规则抽屉）、现场切换抢占（B3 vs B2a）与 L1（B3 vs B2b）开关，并为每位访客提供 `HttpOnly` Cookie 隔离会话。
+- **`local_live` 模式 & 统一 `cool-breeze` CLI**（[cli.py](../src/cool_breeze/cli.py)）：提供 `cool-breeze run / replay / bench / dashboard / record / probe` 六大子命令；`local_live` 默认严格绑定 `127.0.0.1` 并实施 WebSocket 同源校验，外部 Agent 桥接方案详见 [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)。
+
+### 7.3 `BreezeBench-v2` 与诚实 Failure Case Analysis（v0.4 Step 3）
+
+在严格保留原版 `S1`–`S5`（`B3` 达成 **Token `-82.4% ≥ 80%`**、`F1 = 1.00`、`FIR = 0.0%`）的前提下，`BreezeBench-v2` 新增 `S6_multimodal_chat_rules`（四模态高频流 + 流中 Chat 动态规则 + `urgency=5` 护栏）与 `S7_adversarial_hard_cases`（零词法重叠口语急事 + 反讽/历史复盘硬负例），自动输出结构化 `FailureCaseRecord` 报表，并支持通过 `evaluate_real_capture_trace()` 回放评测真实脱敏采集轨迹（完整结果见 [BREEZEBENCH_V2_REPORT.md](BREEZEBENCH_V2_REPORT.md)）。
 
 真机本地运行配置模板请参阅 [configs/local_ai_pc_225h.yaml](../configs/local_ai_pc_225h.yaml)。

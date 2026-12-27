@@ -267,8 +267,85 @@ class TraceRecorder:
                 # Never allow a single malformed payload to crash the consumer and stall publishers.
                 continue
 
+    def _list_series_files(self, out_dir: Path, date_tag: str) -> list[Path]:
+        """Return all existing JSONL trace parts for `date_tag` in ascending part order."""
+        if not out_dir.exists():
+            return []
+        pattern = re.compile(
+            rf"^{re.escape(self._config.file_prefix)}_{re.escape(date_tag)}(?:_part(\d+))?\.jsonl$"
+        )
+        matched: list[tuple[int, Path]] = []
+        for entry in out_dir.iterdir():
+            if not entry.is_file():
+                continue
+            m = pattern.match(entry.name)
+            if not m:
+                continue
+            part_num = int(m.group(1)) if m.group(1) is not None else 0
+            matched.append((part_num, entry))
+        matched.sort(key=lambda item: item[0])
+        return [item[1] for item in matched]
+
+    def _build_full_series_summary(self, summary_path: Path) -> dict[str, Any]:
+        """Aggregate consistent full-file summary across restarts and rotated parts."""
+        series_files = self._list_series_files(self._config.output_dir, self._current_date_tag)
+        if not series_files and self._current_path is not None and self._current_path.exists():
+            series_files = [self._current_path]
+
+        total_events = 0
+        total_bytes = 0
+        privacy_count = 0
+        skipped_corrupt = 0
+        by_source: Counter[str] = Counter()
+        first_ts: int | None = None
+        last_ts: int | None = None
+        rel_files: list[str] = []
+
+        for fpath in series_files:
+            rel_files.append(fpath.name)
+            with contextlib.suppress(OSError):
+                total_bytes += fpath.stat().st_size
+            evs, skipped, _clamped = load_jsonl_events_resilient(fpath)
+            skipped_corrupt += skipped
+            for ev in evs:
+                total_events += 1
+                by_source[ev.source.value] += 1
+                if bool(ev.metadata.get("privacy_sensitive", False)):
+                    privacy_count += 1
+                if first_ts is None or ev.timestamp_ms < first_ts:
+                    first_ts = ev.timestamp_ms
+                if last_ts is None or ev.timestamp_ms > last_ts:
+                    last_ts = ev.timestamp_ms
+
+        prior_redactions = 0
+        if summary_path.exists():
+            with contextlib.suppress(OSError, ValueError, json.JSONDecodeError):
+                prev = json.loads(summary_path.read_text(encoding="utf-8"))
+                if isinstance(prev, dict) and isinstance(prev.get("redactions_applied"), int):
+                    prior_redactions = max(0, prev["redactions_applied"])
+
+        duration_ms = (
+            max(0, last_ts - first_ts)
+            if first_ts is not None and last_ts is not None
+            else 0
+        )
+        return {
+            "summary_scope": "full_series",
+            "events_recorded": total_events,
+            "bytes_written": total_bytes,
+            "privacy_sensitive_events": privacy_count,
+            "redactions_applied": prior_redactions + self._stats.redactions_applied,
+            "skipped_corrupt_lines": skipped_corrupt,
+            "files_created": rel_files,
+            "by_source": dict(by_source),
+            "first_timestamp_ms": first_ts,
+            "last_timestamp_ms": last_ts,
+            "duration_ms": duration_ms,
+            "last_session": self._stats.to_dict(),
+        }
+
     async def stop(self) -> Path | None:
-        """Close subscription, drain remaining events, close file, and write summary sidecar."""
+        """Close subscription, drain remaining events, close file, and write full-series summary."""
         self._running = False
         sub = self._sub
         self._sub = None
@@ -285,8 +362,9 @@ class TraceRecorder:
         summary_path: Path | None = None
         if self._config.write_summary_on_stop and self._current_path is not None:
             summary_path = self._current_path.with_suffix(".summary.json")
+            summary_payload = self._build_full_series_summary(summary_path)
             summary_path.write_text(
-                json.dumps(self._stats.to_dict(), indent=2, ensure_ascii=False) + "\n",
+                json.dumps(summary_payload, indent=2, ensure_ascii=False) + "\n",
                 encoding="utf-8",
             )
         return summary_path

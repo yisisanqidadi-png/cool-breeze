@@ -33,7 +33,7 @@ from cool_breeze.core.schemas import (
     UserFeedback,
 )
 from cool_breeze.funnel.l0_coalescer import L0Coalescer, L0Config
-from cool_breeze.funnel.l1_scorer import L1Config, L1Evaluation, L1Scorer
+from cool_breeze.funnel.l1_scorer import EmbeddingBackend, L1Config, L1Evaluation, L1Scorer
 from cool_breeze.funnel.l2_decider import L2Config, L2Decider, L2Outcome
 from cool_breeze.llm.base import LLMProvider
 from cool_breeze.llm.sim_provider import ThrottledSimProvider
@@ -291,6 +291,7 @@ class CoolBreezeRuntime:
         *,
         l0_config: L0Config | None = None,
         l1_config: L1Config | None = None,
+        l1_backend: EmbeddingBackend | None = None,
         l2_config: L2Config | None = None,
         scheduler_config: SchedulerConfig | None = None,
         working_memory_config: WorkingMemoryConfig | None = None,
@@ -346,6 +347,7 @@ class CoolBreezeRuntime:
             self.rule_store = DynamicRuleStore(store=self.memory_store, clock=clock)
             self.l1_scorer = L1Scorer(
                 config=l1_config,
+                backend=l1_backend,
                 working_memory=self.working_memory,
                 preference_engine=self.preference_engine,
                 rule_store=self.rule_store,

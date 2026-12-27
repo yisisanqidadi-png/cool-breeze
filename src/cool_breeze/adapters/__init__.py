@@ -44,6 +44,8 @@ from cool_breeze.adapters.recorder import (
     TraceRecorder,
     TraceRecorderConfig,
     TraceRecorderStats,
+    load_jsonl_events_resilient,
+    merge_and_rebase_traces,
     rebase_trace_timestamps,
     summarize_trace_file,
 )
@@ -118,6 +120,8 @@ __all__ = [
     "WindowsFocusAdapter",
     "WorkspaceWatchAdapter",
     "WorkspaceWatchConfig",
+    "load_jsonl_events_resilient",
+    "merge_and_rebase_traces",
     "build_multimodal_demo_events",
     "classify_focus_snapshot",
     "compute_rms_dbfs",

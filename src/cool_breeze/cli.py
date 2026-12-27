@@ -1,18 +1,86 @@
-"""CLI entrypoint for Cool Breeze v0.2 4-way matched-cohort replay comparison."""
+"""Unified `cool-breeze` CLI & headless daemon entrypoint (v0.4.0).
+
+Subcommands:
+  - `cool-breeze run`       : Headless local event-driven Personal Agent daemon (live or --sim)
+  - `cool-breeze replay`    : 4-way matched-cohort replay benchmark comparison (`cool-breeze-demo`)
+  - `cool-breeze bench`     : BreezeBench-v1 (S1-S5) / v2 (S1-S7 + neural + real-capture) runner
+  - `cool-breeze dashboard` : Dual-mode FastAPI + WebSocket preemption Gantt dashboard
+  - `cool-breeze record`    : Read-only anonymized trace recorder & resilient multi-day merge/rebase
+  - `cool-breeze probe`     : Hardware, multimodal, Intel NPU/ONNX & local LLM endpoint readiness probe
+"""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import importlib.util
+import json
+import sys
+import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
+import httpx
+
+from cool_breeze import __version__
+from cool_breeze.adapters import (
+    AdapterManager,
+    AnonymizerConfig,
+    AudioVoiceAdapter,
+    AudioVoiceConfig,
+    CameraVisionAdapter,
+    CameraVisionConfig,
+    ConsoleNotifierSink,
+    FocusAdapterConfig,
+    LocalWebhookAdapter,
+    SystemTelemetryAdapter,
+    SystemTelemetryConfig,
+    TraceRecorder,
+    TraceRecorderConfig,
+    WebhookAdapterConfig,
+    WindowsFocusAdapter,
+    WorkspaceWatchAdapter,
+    WorkspaceWatchConfig,
+    merge_and_rebase_traces,
+    rebase_trace_timestamps,
+    summarize_trace_file,
+)
+from cool_breeze.adapters.system_telemetry import NativeTelemetryProbe
+from cool_breeze.core.clock import RealClock
 from cool_breeze.core.runtime import (
+    CoolBreezeRuntime,
     ReplayConfig,
     ReplaySummary,
     load_jsonl_events,
     load_replay_config,
     run_replay_benchmark,
 )
+from cool_breeze.eval import (
+    DEFAULT_BASELINES,
+    DEFAULT_SCENARIOS,
+    V2_SCENARIOS,
+    BaselineId,
+    ScenarioId,
+    build_all_scenarios,
+    evaluate_real_capture_trace,
+    format_neural_ablation_markdown,
+    format_real_capture_markdown,
+    format_suite_markdown,
+    run_breezebench_suite,
+    save_breezebench_suite,
+    save_suite_report,
+)
+from cool_breeze.funnel.l1_scorer import BilingualLexicalBackend, EmbeddingBackend
+from cool_breeze.funnel.neural_backend import (
+    NeuralEmbeddingBackend,
+    NeuralEmbeddingConfig,
+    probe_npu_capabilities,
+)
+from cool_breeze.llm.base import LLMProvider
+from cool_breeze.llm.openai_compat import OpenAICompatConfig, OpenAICompatProvider
+from cool_breeze.llm.sim_provider import ThrottledSimProvider
 
 
 def _format_signed_pct_delta(baseline: float, current: float) -> str:
@@ -51,7 +119,9 @@ def format_comparison_table(
 
     p0_vs_naive = _format_speedup(naive.p0_p95_ms, focus.p0_p95_ms, focus.p0_served)
     p0_vs_nopreempt = _format_speedup(no_preempt.p0_p95_ms, focus.p0_p95_ms, focus.p0_served)
-    gt_vs_naive = _format_speedup(naive.gt_urgent_p95_ms, focus.gt_urgent_p95_ms, focus.gt_urgent_served)
+    gt_vs_naive = _format_speedup(
+        naive.gt_urgent_p95_ms, focus.gt_urgent_p95_ms, focus.gt_urgent_served
+    )
     token_delta = _format_signed_pct_delta(naive.total_tokens, focus.total_tokens)
     call_delta = _format_signed_pct_delta(naive.llm_calls_started, focus.llm_calls_started)
 
@@ -69,7 +139,10 @@ def format_comparison_table(
         ),
         (
             "L0 Dropped (Noise/Dup)",
-            ["0" if i == 0 else f"{s.l0_dropped_noise}/{s.l0_dropped_duplicates}" for i, s in enumerate(summaries)],
+            [
+                "0" if i == 0 else f"{s.l0_dropped_noise}/{s.l0_dropped_duplicates}"
+                for i, s in enumerate(summaries)
+            ],
             "Pure CPU 0-Token",
         ),
         (
@@ -110,7 +183,9 @@ def format_comparison_table(
         (
             "L0+L1 P1 Lane P95 (count)",
             [
-                "N/A" if i == 0 else f"{_format_ms(s.p1_lane_p95_ms, s.p1_lane_count)} ({s.p1_lane_count})"
+                "N/A"
+                if i == 0
+                else f"{_format_ms(s.p1_lane_p95_ms, s.p1_lane_count)} ({s.p1_lane_count})"
                 for i, s in enumerate(summaries)
             ],
             "Hard-rule + L1 semantic fast-track",
@@ -118,7 +193,8 @@ def format_comparison_table(
         (
             "L2 Actions (Int/Def/Sil)",
             [
-                "-" if s.l2_interrupts + s.l2_deferred + s.l2_silent == 0
+                "-"
+                if s.l2_interrupts + s.l2_deferred + s.l2_silent == 0
                 else f"{s.l2_interrupts}/{s.l2_deferred}/{s.l2_silent}"
                 for s in summaries
             ],
@@ -140,7 +216,7 @@ def format_comparison_table(
     header = (
         "=" * width
         + "\n"
-        + f"  Cool Breeze v0.2 (Sprint 1) — Matched-Cohort Low-Concurrency Replay (concurrency={focus.max_concurrency_configured})\n"
+        + f"  Cool Breeze v{__version__} — Matched-Cohort Low-Concurrency Replay (concurrency={focus.max_concurrency_configured})\n"
         + f"  Provider: {focus.provider_name} (TTFT={cfg.ttft_ms:.0f}ms, prefill={cfg.prefill_tokens_per_sec:.0f} tok/s, decode={cfg.decode_tokens_per_sec:.1f} tok/s)\n"
         + "=" * width
         + "\n"
@@ -159,6 +235,7 @@ async def run_demo(
     dataset_path: Path,
     config: ReplayConfig | None = None,
 ) -> tuple[ReplaySummary, ReplaySummary, ReplaySummary, ReplaySummary]:
+    """Run the 4-way matched-cohort replay comparison on a JSONL trace."""
     events = load_jsonl_events(dataset_path)
     cfg = config or ReplayConfig()
     naive = await run_replay_benchmark(events, mode="naive", config=cfg)
@@ -168,24 +245,320 @@ async def run_demo(
     return naive, no_preempt, breeze_v01, full_v02
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Run Cool Breeze v0.2 4-way matched-cohort replay comparison."
-    )
-    parser.add_argument(
-        "--config",
-        type=Path,
-        default=None,
-        help="Optional YAML replay config file (e.g. configs/replay_sim.yaml).",
-    )
-    parser.add_argument(
-        "--dataset",
-        type=Path,
-        default=None,
-        help="Path to RawEvent JSONL trace file (overrides config replay.dataset).",
-    )
-    args = parser.parse_args()
+def _default_repo_root() -> Path:
+    cwd = Path.cwd()
+    if (cwd / "configs").is_dir() and (cwd / "datasets").is_dir():
+        return cwd
+    pkg_root = Path(__file__).resolve().parents[2]
+    if (pkg_root / "configs").is_dir():
+        return pkg_root
+    return cwd
 
+
+def collect_probe_report(
+    *,
+    base_url: str = "http://127.0.0.1:8080/v1",
+    neural_model_dir: Path | None = None,
+    skip_llm: bool = False,
+) -> dict[str, Any]:
+    """Run a read-only hardware, multimodal, Intel NPU/ONNX, and local LLM readiness probe."""
+    packages = {
+        pkg: bool(importlib.util.find_spec(pkg))
+        for pkg in (
+            "fastapi",
+            "uvicorn",
+            "watchdog",
+            "psutil",
+            "numpy",
+            "sounddevice",
+            "cv2",
+            "faster_whisper",
+            "onnxruntime",
+            "openvino",
+            "tokenizers",
+        )
+    }
+
+    probe = NativeTelemetryProbe()
+    _ = probe.sample()
+    time.sleep(0.15)
+    snap = probe.sample()
+
+    llm_probe: dict[str, Any] = {
+        "base_url": base_url,
+        "reachable": False,
+        "models": [],
+        "error": "skipped" if skip_llm else None,
+    }
+    if not skip_llm:
+        try:
+            url = f"{base_url.rstrip('/')}/models"
+            resp = httpx.get(url, timeout=1.5, trust_env=False)
+            llm_probe["status_code"] = resp.status_code
+            if resp.status_code == 200:
+                payload = resp.json()
+                models = [
+                    str(item.get("id", ""))
+                    for item in payload.get("data", [])
+                    if isinstance(item, dict) and item.get("id")
+                ]
+                llm_probe["reachable"] = True
+                llm_probe["models"] = models
+                llm_probe["error"] = None
+            else:
+                llm_probe["error"] = f"HTTP {resp.status_code}"
+        except Exception as exc:
+            llm_probe["error"] = f"{type(exc).__name__}: {exc}"
+
+    return {
+        "version": __version__,
+        "platform": sys.platform,
+        "telemetry": {
+            "backend": snap.backend,
+            "cpu_percent": snap.cpu_percent,
+            "ram_percent": snap.ram_percent,
+            "ram_available_mb": snap.ram_available_mb,
+            "battery_percent": snap.battery_percent,
+            "ac_plugged": snap.ac_plugged,
+        },
+        "optional_packages": packages,
+        "neural_l1_probe": probe_npu_capabilities(neural_model_dir),
+        "local_llm_probe": llm_probe,
+        "install_hints": {
+            "live_dashboard": 'pip install -e ".[live]"',
+            "multimodal": 'pip install -e ".[multimodal]"',
+            "neural_l1": 'pip install -e ".[neural]"',
+        },
+    }
+
+
+async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
+    """Run Cool Breeze headless event-driven Personal Agent daemon until stopped or timed out."""
+    cfg = ReplayConfig()
+    if args.config is not None and args.config.exists():
+        cfg, _ = load_replay_config(args.config)
+
+    clock = RealClock()
+    l1_backend: EmbeddingBackend = (
+        NeuralEmbeddingBackend(config=NeuralEmbeddingConfig(model_dir=args.neural_model_dir))
+        if args.l1_backend == "neural"
+        else BilingualLexicalBackend()
+    )
+
+    provider: LLMProvider
+    if args.sim:
+        provider = ThrottledSimProvider(
+            clock=clock,
+            name="sim-daemon-local",
+            ttft_ms=cfg.ttft_ms,
+            prefill_tokens_per_sec=cfg.prefill_tokens_per_sec,
+            decode_tokens_per_sec=cfg.decode_tokens_per_sec,
+            default_output_tokens=cfg.bg_output_tokens,
+        )
+    else:
+        provider = OpenAICompatProvider(
+            OpenAICompatConfig(
+                base_url=args.base_url,
+                model=args.model,
+                api_key=args.api_key,
+                trust_env=False,
+            )
+        )
+
+    sink = ConsoleNotifierSink()
+
+    async def _on_decision(outcome: Any) -> None:
+        await sink.notify(outcome)
+
+    async def _on_deferred_flush(alerts: list[Any]) -> None:
+        await sink.notify_digest(alerts)
+
+    db_path = Path(args.db) if args.db else ":memory:"
+    runtime = CoolBreezeRuntime(
+        provider=provider,
+        clock=clock,
+        l0_config=cfg.l0,
+        l1_config=cfg.l1,
+        l1_backend=l1_backend,
+        l2_config=cfg.l2,
+        scheduler_config=cfg.scheduler,
+        working_memory_config=cfg.working_memory,
+        preference_config=cfg.preference,
+        memory_db_path=db_path,
+        enable_sprint1=True,
+        on_decision=_on_decision,
+        on_deferred_flush=_on_deferred_flush,
+    )
+
+    manager = AdapterManager(runtime.bus)
+    out_dir = args.out_dir.resolve()
+    if not args.no_focus:
+        manager.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
+    if not args.no_workspace:
+        watch_paths = [p.resolve() for p in (args.watch or [Path.cwd()])]
+        manager.add(
+            WorkspaceWatchAdapter(
+                config=WorkspaceWatchConfig(paths=watch_paths, exclude_paths=[out_dir]),
+                clock=clock,
+            )
+        )
+    webhook_adapter: LocalWebhookAdapter | None = None
+    if args.webhook_port is not None:
+        webhook_adapter = LocalWebhookAdapter(
+            config=WebhookAdapterConfig(
+                host="127.0.0.1",
+                port=args.webhook_port,
+                auth_token=args.webhook_token,
+            ),
+            clock=clock,
+        )
+        manager.add(webhook_adapter)
+    if args.telemetry:
+        manager.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
+    if args.audio:
+        manager.add(AudioVoiceAdapter(config=AudioVoiceConfig(), clock=clock))
+    if args.camera:
+        manager.add(CameraVisionAdapter(config=CameraVisionConfig(), clock=clock))
+
+    recorder: TraceRecorder | None = None
+    if args.record:
+        recorder = TraceRecorder(
+            TraceRecorderConfig(
+                output_dir=out_dir,
+                anonymizer=AnonymizerConfig(),
+            )
+        )
+
+    await runtime.start()
+    if recorder is not None:
+        await recorder.start(runtime.bus)
+    await manager.start_all()
+
+    webhook_url = (
+        f"http://127.0.0.1:{webhook_adapter.bound_port}/events"
+        if webhook_adapter is not None and webhook_adapter.bound_port is not None
+        else None
+    )
+    if not args.quiet:
+        print(
+            f"[Cool Breeze v{__version__}] Headless daemon started | "
+            f"provider={provider.name} | l1={l1_backend.name} | "
+            f"adapters={[a.name for a in manager.adapters]}"
+        )
+        if webhook_url:
+            print(f"[Cool Breeze] Local loopback webhook ingress: POST {webhook_url}")
+
+    try:
+        if args.duration_sec is not None:
+            await asyncio.sleep(max(0.0, float(args.duration_sec)))
+        else:
+            stop_event = asyncio.Event()
+            await stop_event.wait()
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        pass
+    finally:
+        await manager.stop_all()
+        if recorder is not None:
+            await recorder.stop()
+        await runtime.drain_and_stop()
+        if isinstance(provider, OpenAICompatProvider):
+            with contextlib.suppress(Exception):
+                await provider.aclose()
+
+    return {
+        "provider": provider.name,
+        "l1_backend": l1_backend.name,
+        "adapters": [a.name for a in manager.adapters],
+        "webhook_url": webhook_url,
+        "l0_events_in": runtime.coalescer.stats.total_in,
+        "decisions": len(runtime.decisions),
+        "errors": len(runtime.errors),
+    }
+
+
+async def _run_record_command(args: argparse.Namespace) -> dict[str, Any]:
+    if args.merge:
+        info = merge_and_rebase_traces(
+            args.merge,
+            args.rebase_out,
+            max_gap_ms=args.max_gap_ms,
+        )
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+        return info
+
+    if args.rebase is not None:
+        rebased = rebase_trace_timestamps(
+            args.rebase,
+            args.rebase_out,
+            max_gap_ms=args.max_gap_ms,
+        )
+        summary = summarize_trace_file(args.rebase_out)
+        summary["rebased_events"] = len(rebased)
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return summary
+
+    from cool_breeze.core.bus import EventBus
+
+    out_dir = args.out_dir.resolve()
+    bus = EventBus(default_maxsize=4096)
+    clock = RealClock()
+    recorder = TraceRecorder(
+        TraceRecorderConfig(
+            output_dir=out_dir,
+            file_prefix=args.prefix,
+            anonymizer=AnonymizerConfig(enabled=not args.no_anonymize),
+        )
+    )
+    manager = AdapterManager(bus)
+    if not args.no_focus:
+        manager.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
+    if not args.no_workspace:
+        watch_paths = [p.resolve() for p in (args.watch or [Path.cwd()])]
+        manager.add(
+            WorkspaceWatchAdapter(
+                config=WorkspaceWatchConfig(paths=watch_paths, exclude_paths=[out_dir]),
+                clock=clock,
+            )
+        )
+    if args.webhook_port is not None:
+        manager.add(
+            LocalWebhookAdapter(
+                config=WebhookAdapterConfig(
+                    host="127.0.0.1",
+                    port=args.webhook_port,
+                    auth_token=args.webhook_token,
+                ),
+                clock=clock,
+            )
+        )
+    if args.telemetry:
+        manager.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
+    if args.audio:
+        manager.add(AudioVoiceAdapter(config=AudioVoiceConfig(), clock=clock))
+    if args.camera:
+        manager.add(CameraVisionAdapter(config=CameraVisionConfig(), clock=clock))
+
+    await recorder.start(bus)
+    await manager.start_all()
+    try:
+        if args.duration_sec is not None:
+            await asyncio.sleep(max(0.0, float(args.duration_sec)))
+        else:
+            await asyncio.Event().wait()
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        pass
+    finally:
+        await manager.stop_all()
+        bus.close()
+        summary_path = await recorder.stop()
+
+    result = recorder.stats.to_dict()
+    result["summary_path"] = str(summary_path) if summary_path is not None else None
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return result
+
+
+def _cmd_replay(args: argparse.Namespace) -> None:
     cfg = ReplayConfig()
     dataset_path: Path | None = None
     if args.config is not None:
@@ -193,14 +566,315 @@ def main() -> None:
     if args.dataset is not None:
         dataset_path = args.dataset
     if dataset_path is None:
-        dataset_path = Path("datasets/mini_burst_preemption.jsonl")
+        dataset_path = _default_repo_root() / "datasets" / "mini_burst_preemption.jsonl"
     if not dataset_path.exists():
         raise SystemExit(
             f"Dataset not found: {dataset_path}. Pass --dataset <path> or --config configs/replay_sim.yaml."
         )
-
     naive, no_preempt, breeze_v01, full_v02 = asyncio.run(run_demo(dataset_path, config=cfg))
     print(format_comparison_table(naive, no_preempt, breeze_v01, full_v02, config=cfg))
+
+
+def _cmd_bench(args: argparse.Namespace) -> None:
+    cfg = ReplayConfig()
+    if args.config is not None:
+        if not args.config.exists():
+            raise SystemExit(f"Replay config file not found: {args.config}")
+        cfg, _ = load_replay_config(args.config)
+
+    default_suite = V2_SCENARIOS if args.suite == "v2" else DEFAULT_SCENARIOS
+    scenario_ids = (
+        tuple(ScenarioId(s) for s in args.scenarios) if args.scenarios else default_suite
+    )
+    baselines = (
+        tuple(BaselineId(b) for b in args.baselines) if args.baselines else DEFAULT_BASELINES
+    )
+    datasets = build_all_scenarios(scenario_ids)
+    if args.export_datasets is not None:
+        paths = save_breezebench_suite(args.export_datasets, scenarios=datasets)
+        print(f"[exported] {len(paths)} {args.suite} traces written to {args.export_datasets}")
+
+    neural_cfg = NeuralEmbeddingConfig(model_dir=args.neural_model_dir)
+    primary_backend: EmbeddingBackend = (
+        NeuralEmbeddingBackend(config=neural_cfg)
+        if args.l1_backend == "neural"
+        else BilingualLexicalBackend()
+    )
+    report = asyncio.run(
+        run_breezebench_suite(
+            scenarios=datasets,
+            baselines=baselines,
+            config=cfg,
+            l1_backend=primary_backend,
+        )
+    )
+
+    extra_md: list[str] = []
+    extra_json: dict[str, Any] = {}
+    if args.ablate_neural:
+        lex_report = (
+            report
+            if args.l1_backend == "lexical"
+            else asyncio.run(
+                run_breezebench_suite(
+                    scenarios=datasets,
+                    baselines=baselines,
+                    config=cfg,
+                    l1_backend=BilingualLexicalBackend(),
+                )
+            )
+        )
+        neural_backend = (
+            primary_backend
+            if isinstance(primary_backend, NeuralEmbeddingBackend)
+            else NeuralEmbeddingBackend(config=neural_cfg)
+        )
+        neu_report = (
+            report
+            if args.l1_backend == "neural"
+            else asyncio.run(
+                run_breezebench_suite(
+                    scenarios=datasets,
+                    baselines=baselines,
+                    config=cfg,
+                    l1_backend=neural_backend,
+                )
+            )
+        )
+        info_dict = neural_backend.info.model_dump(mode="json")
+        extra_md.append(format_neural_ablation_markdown(lex_report, neu_report, info_dict))
+        extra_json["neural_ablation"] = {"neural_backend_info": info_dict}
+
+    real_path: Path | None = args.real_capture
+    prior_skipped = 0
+    prior_clamped = 0
+    if args.merge_captures:
+        merge_info = merge_and_rebase_traces(
+            args.merge_captures,
+            args.rebased_out,
+            max_gap_ms=args.max_gap_ms,
+        )
+        prior_skipped = int(merge_info["skipped_corrupt_lines"])
+        prior_clamped = int(merge_info["clamped_non_monotonic"])
+        if real_path is None:
+            real_path = args.rebased_out
+
+    if real_path is not None:
+        if not real_path.exists():
+            raise SystemExit(f"Real capture file not found: {real_path}")
+        real_report = asyncio.run(
+            evaluate_real_capture_trace(
+                real_path,
+                config=cfg,
+                l1_backend=primary_backend,
+                prior_skipped_corrupt=prior_skipped,
+                prior_clamped_non_monotonic=prior_clamped,
+            )
+        )
+        extra_md.append(format_real_capture_markdown(real_report))
+        extra_json["real_capture_eval"] = real_report.model_dump(mode="json")
+
+    md = format_suite_markdown(report)
+    if extra_md:
+        md = md.rstrip() + "\n\n" + "\n\n".join(s.strip() for s in extra_md) + "\n"
+    print(md)
+    if args.output_md is not None or args.output_json is not None:
+        save_suite_report(
+            report,
+            json_path=args.output_json,
+            md_path=args.output_md,
+            extra_markdown_sections=extra_md,
+            extra_json_fields=extra_json or None,
+        )
+
+
+def _cmd_dashboard(args: argparse.Namespace) -> None:
+    try:
+        import uvicorn
+    except ImportError as exc:
+        raise SystemExit(
+            'uvicorn/fastapi not installed. Run `pip install -e ".[live]"` first.'
+        ) from exc
+
+    from cool_breeze.web import DashboardConfig, create_app
+
+    if (
+        args.mode == "local_live"
+        and not args.allow_non_loopback
+        and args.host.strip().lower() not in {"127.0.0.1", "localhost", "::1"}
+    ):
+        raise SystemExit(
+            f"Refusing to bind local_live mode to non-loopback host {args.host!r} "
+            "without --allow-non-loopback"
+        )
+
+    repo_root = _default_repo_root()
+    cfg_path = args.config if (args.config and args.config.exists()) else None
+    cfg = DashboardConfig(
+        mode=args.mode,
+        repo_root=repo_root,
+        replay_config_path=cfg_path,
+        default_scenario=args.scenario,
+        default_speedup=args.speedup,
+        allow_local_captures=bool(args.allow_local_captures and args.mode == "demo_replay"),
+        local_base_url=args.base_url,
+        local_model=args.model,
+        enable_focus_adapter=not args.no_focus,
+        enable_telemetry_adapter=args.telemetry,
+        watch_paths=[p.resolve() for p in (args.watch or [])],
+        enable_trace_recorder=args.record,
+    )
+    app = create_app(cfg)
+    print(f"[Cool Breeze v{__version__}] Starting {args.mode} dashboard at http://{args.host}:{args.port}/")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+
+
+def _cmd_probe(args: argparse.Namespace) -> None:
+    report = collect_probe_report(
+        base_url=args.base_url,
+        neural_model_dir=args.neural_model_dir,
+        skip_llm=args.skip_llm,
+    )
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the unified `cool-breeze` multi-subcommand ArgumentParser."""
+    repo_root = _default_repo_root()
+    default_sim_cfg = repo_root / "configs" / "replay_sim.yaml"
+
+    parser = argparse.ArgumentParser(
+        prog="cool-breeze",
+        description="Cool Breeze — Event-driven Personal Agent framework for low-concurrency local LLMs.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"cool-breeze {__version__}",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # 1. run (headless daemon)
+    p_run = sub.add_parser("run", help="Run headless event-driven Personal Agent daemon.")
+    p_run.add_argument("--config", type=Path, default=default_sim_cfg)
+    p_run.add_argument("--sim", action="store_true", help="Use offline ThrottledSimProvider (zero GPU).")
+    p_run.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p_run.add_argument("--model", default="Qwen3-4B-Instruct-2507-Q4_K_M")
+    p_run.add_argument("--api-key", default="local-no-key")
+    p_run.add_argument("--db", default="data/breeze_memory.db", help="SQLite WAL+FTS5 DB path or ':memory:'.")
+    p_run.add_argument("--l1-backend", choices=("lexical", "neural"), default="lexical")
+    p_run.add_argument("--neural-model-dir", type=Path, default=None)
+    p_run.add_argument("--watch", type=Path, action="append", default=None)
+    p_run.add_argument("--no-focus", action="store_true")
+    p_run.add_argument("--no-workspace", action="store_true")
+    p_run.add_argument("--telemetry", action="store_true")
+    p_run.add_argument("--audio", action="store_true")
+    p_run.add_argument("--camera", action="store_true")
+    p_run.add_argument("--webhook-port", type=int, default=None)
+    p_run.add_argument("--webhook-token", default=None)
+    p_run.add_argument("--record", action="store_true")
+    p_run.add_argument("--out-dir", type=Path, default=Path("data/captures"))
+    p_run.add_argument("--duration-sec", type=float, default=None)
+    p_run.add_argument("--quiet", action="store_true")
+
+    # 2. replay
+    p_rep = sub.add_parser("replay", help="Run 4-way matched-cohort replay comparison.")
+    p_rep.add_argument("--config", type=Path, default=None)
+    p_rep.add_argument("--dataset", type=Path, default=None)
+
+    # 3. bench
+    p_bench = sub.add_parser("bench", help="Run BreezeBench-v1 / v2 ablation benchmark.")
+    p_bench.add_argument("--suite", choices=("v1", "v2"), default="v2")
+    p_bench.add_argument("--config", type=Path, default=default_sim_cfg)
+    p_bench.add_argument("--scenarios", nargs="+", choices=[s.value for s in V2_SCENARIOS], default=None)
+    p_bench.add_argument("--baselines", nargs="+", choices=[b.value for b in DEFAULT_BASELINES], default=None)
+    p_bench.add_argument("--l1-backend", choices=("lexical", "neural"), default="lexical")
+    p_bench.add_argument("--neural-model-dir", type=Path, default=None)
+    p_bench.add_argument("--ablate-neural", action="store_true")
+    p_bench.add_argument("--merge-captures", nargs="+", type=Path, default=None)
+    p_bench.add_argument("--rebased-out", type=Path, default=Path("data/captures/rebased_merged.jsonl"))
+    p_bench.add_argument("--max-gap-ms", type=int, default=15_000)
+    p_bench.add_argument("--real-capture", type=Path, default=None)
+    p_bench.add_argument("--export-datasets", type=Path, default=None)
+    p_bench.add_argument("--output-md", type=Path, default=None)
+    p_bench.add_argument("--output-json", type=Path, default=None)
+
+    # 4. dashboard
+    p_dash = sub.add_parser("dashboard", help="Launch dual-mode FastAPI + WebSocket dashboard.")
+    p_dash.add_argument("--mode", choices=("demo_replay", "local_live"), default="demo_replay")
+    p_dash.add_argument("--host", default="127.0.0.1")
+    p_dash.add_argument("--port", type=int, default=7860)
+    p_dash.add_argument("--config", type=Path, default=default_sim_cfg)
+    p_dash.add_argument("--scenario", default="S3_fg_bg_preemption")
+    p_dash.add_argument("--speedup", type=float, default=10.0)
+    p_dash.add_argument("--allow-local-captures", action="store_true")
+    p_dash.add_argument("--allow-non-loopback", action="store_true")
+    p_dash.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p_dash.add_argument("--model", default="Qwen3-4B-Instruct-2507-Q4_K_M")
+    p_dash.add_argument("--watch", type=Path, action="append", default=None)
+    p_dash.add_argument("--no-focus", action="store_true")
+    p_dash.add_argument("--telemetry", action="store_true")
+    p_dash.add_argument("--record", action="store_true")
+
+    # 5. record
+    p_rec = sub.add_parser("record", help="Record read-only anonymized trace or merge/rebase captures.")
+    p_rec.add_argument("--out-dir", type=Path, default=Path("data/captures"))
+    p_rec.add_argument("--prefix", default="capture")
+    p_rec.add_argument("--watch", type=Path, action="append", default=None)
+    p_rec.add_argument("--no-focus", action="store_true")
+    p_rec.add_argument("--no-workspace", action="store_true")
+    p_rec.add_argument("--no-anonymize", action="store_true")
+    p_rec.add_argument("--webhook-port", type=int, default=None)
+    p_rec.add_argument("--webhook-token", default=None)
+    p_rec.add_argument("--telemetry", action="store_true")
+    p_rec.add_argument("--audio", action="store_true")
+    p_rec.add_argument("--camera", action="store_true")
+    p_rec.add_argument("--duration-sec", type=float, default=None)
+    p_rec.add_argument("--rebase", type=Path, default=None)
+    p_rec.add_argument("--merge", nargs="+", type=Path, default=None)
+    p_rec.add_argument("--rebase-out", type=Path, default=Path("data/captures/rebased_merged.jsonl"))
+    p_rec.add_argument("--max-gap-ms", type=int, default=15_000)
+
+    # 6. probe
+    p_probe = sub.add_parser("probe", help="Probe host telemetry, multimodal deps, NPU, and local LLM.")
+    p_probe.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p_probe.add_argument("--neural-model-dir", type=Path, default=None)
+    p_probe.add_argument("--skip-llm", action="store_true")
+
+    return parser
+
+
+def demo_main(argv: Sequence[str] | None = None) -> None:
+    """Backward-compatible `cool-breeze-demo` entrypoint forwarding to `replay`."""
+    parser = argparse.ArgumentParser(
+        prog="cool-breeze-demo",
+        description="Run Cool Breeze 4-way matched-cohort replay comparison.",
+    )
+    parser.add_argument("--config", type=Path, default=None)
+    parser.add_argument("--dataset", type=Path, default=None)
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    _cmd_replay(args)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Primary unified `cool-breeze` CLI entrypoint."""
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    cmd = args.command
+    if cmd == "run":
+        asyncio.run(run_daemon_session(args))
+    elif cmd == "replay":
+        _cmd_replay(args)
+    elif cmd == "bench":
+        _cmd_bench(args)
+    elif cmd == "dashboard":
+        _cmd_dashboard(args)
+    elif cmd == "record":
+        asyncio.run(_run_record_command(args))
+    elif cmd == "probe":
+        _cmd_probe(args)
+    else:  # pragma: no cover
+        parser.error(f"Unknown command: {cmd}")
 
 
 if __name__ == "__main__":
