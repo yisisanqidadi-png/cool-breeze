@@ -22,6 +22,50 @@ from cool_breeze.core.schemas import EventSource, RawEvent
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 _MAX_SUPPORTED_TIMESTAMP_MS: int = 4_102_444_800_000  # 2100-01-01T00:00:00Z
+_MAX_CONCURRENT_CLIENTS: int = 32
+_UNAUTH_ALLOWED_SOURCES: frozenset[EventSource] = frozenset(
+    {
+        EventSource.WEBHOOK,
+        EventSource.IM_GROUP,
+        EventSource.EMAIL,
+        EventSource.CALENDAR,
+        EventSource.WORKSPACE,
+        EventSource.DEVICE_TELEMETRY,
+        EventSource.AUDIO_VOICE,
+        EventSource.CAMERA_VISION,
+    }
+)
+_RESERVED_META_KEYS: frozenset[str] = frozenset(
+    {
+        "urgent_reason",
+        "fast_track_reason",
+        "trigger_text",
+        "trigger_sender",
+        "trigger_metadata",
+        "event_entries",
+        "senders",
+        "_caller_event_id",
+        "raw_window_title",
+        "window_title",
+        "raw_audio",
+        "audio_bytes",
+        "pcm_bytes",
+        "raw_frame",
+        "image_bytes",
+        "frame_bytes",
+        "screenshot_bytes",
+    }
+)
+
+
+def _strip_host_port(raw: str) -> str:
+    val = raw.strip().lower()
+    if not val:
+        return ""
+    if val.startswith("["):
+        end = val.find("]")
+        return val[1:end] if end > 0 else val
+    return val.split(":", 1)[0]
 
 
 class WebhookAdapterConfig(BaseModel):
@@ -72,6 +116,7 @@ class LocalWebhookAdapter(BasePollingAdapter):
         self._server: asyncio.AbstractServer | None = None
         self._bound_port: int | None = None
         self._active_handlers: set[asyncio.Task[None]] = set()
+        self._client_sem = asyncio.Semaphore(_MAX_CONCURRENT_CLIENTS)
 
     @property
     def config(self) -> WebhookAdapterConfig:
@@ -104,26 +149,39 @@ class LocalWebhookAdapter(BasePollingAdapter):
             source = EventSource(str(raw_source))
         except ValueError as exc:
             raise ValueError(f"Unsupported event source: {raw_source!r}") from exc
+        if not self._config.auth_token and source not in _UNAUTH_ALLOWED_SOURCES:
+            raise ValueError(
+                f"Source {source.value!r} requires auth_token authentication on LocalWebhookAdapter"
+            )
 
         content = item.get("content")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("Field 'content' must be a non-empty string")
 
-        channel_id = str(item.get("channel_id") or "local-webhook").strip() or "local-webhook"
-        sender = str(item.get("sender") or "webhook").strip() or "webhook"
+        channel_id = (str(item.get("channel_id") or "local-webhook").strip() or "local-webhook")[:128]
+        sender = (str(item.get("sender") or "webhook").strip() or "webhook")[:128]
 
         raw_meta = item.get("metadata")
         if raw_meta is None:
             meta: dict[str, Any] = {}
         elif isinstance(raw_meta, dict):
-            meta = dict(raw_meta)
+            meta = {
+                str(k): v
+                for k, v in raw_meta.items()
+                if str(k).strip().lower() not in _RESERVED_META_KEYS
+            }
         else:
             raise ValueError("Field 'metadata' must be a JSON object")
+        if not self._config.auth_token:
+            meta.pop("urgent", None)
+            meta.pop("mention_me", None)
+        if source in (EventSource.AUDIO_VOICE, EventSource.CAMERA_VISION):
+            meta.setdefault("privacy_sensitive", True)
         meta.setdefault("adapter", self._name)
 
         caller_id = item.get("event_id")
         if caller_id is not None and str(caller_id).strip():
-            event_id = str(caller_id).strip()
+            event_id = str(caller_id).strip()[:128]
             meta["_caller_event_id"] = True
         else:
             event_id = self._next_event_id("wh")
@@ -167,9 +225,10 @@ class LocalWebhookAdapter(BasePollingAdapter):
         if task is not None:
             self._active_handlers.add(task)
         try:
-            response = await self._process_http_request(reader)
-            writer.write(response)
-            await writer.drain()
+            async with self._client_sem:
+                response = await self._process_http_request(reader)
+                writer.write(response)
+                await writer.drain()
         except Exception:
             self._stats.errors += 1
             with contextlib.suppress(Exception):
@@ -229,6 +288,23 @@ class LocalWebhookAdapter(BasePollingAdapter):
         if not self._is_authorized(headers):
             return _http_response(401, "Unauthorized", {"error": "invalid_token"})
 
+        # Block cross-site browser CSRF (simple text/plain POST / DNS rebinding) on loopback
+        if not self._config.allow_non_loopback:
+            req_host = _strip_host_port(headers.get("host", ""))
+            if req_host and req_host not in _LOOPBACK_HOSTS:
+                return _http_response(403, "Forbidden", {"error": "forbidden_host"})
+            origin = headers.get("origin", "").strip().lower()
+            if origin:
+                from urllib.parse import urlsplit
+
+                orig_host = (urlsplit(origin).hostname or "").strip().lower()
+                if orig_host not in _LOOPBACK_HOSTS:
+                    return _http_response(403, "Forbidden", {"error": "cross_origin_blocked"})
+
+        ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if ctype and ctype != "application/json":
+            return _http_response(415, "Unsupported Media Type", {"error": "require_application_json"})
+
         raw_cl = headers.get("content-length")
         if raw_cl is None:
             return _http_response(411, "Length Required", {"error": "content_length_required"})
@@ -267,9 +343,10 @@ class LocalWebhookAdapter(BasePollingAdapter):
         except ValueError as exc:
             return _http_response(400, "Bad Request", {"error": str(exc)})
 
-        # Commit monotonic clock watermark only after the entire batch validates cleanly.
+        # Commit monotonic watermark without latching far into the future on skewed payloads.
         if events:
-            self._last_ts_ms = max(self._last_ts_ms, max(ev.timestamp_ms for ev in events))
+            live_now = max(0, int(self._clock.now_ms()))
+            self._last_ts_ms = max(self._last_ts_ms, min(live_now, max(ev.timestamp_ms for ev in events)))
 
         accepted_ids: list[str] = []
         for ev in events:

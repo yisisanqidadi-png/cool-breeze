@@ -388,6 +388,8 @@ class AdaptivePriorityQueue:
     ) -> tuple[ScheduledItem, RequestConstituent]:
         """Insert a request or item and return `(ScheduledItem, RequestConstituent)`."""
         async with self._cond:
+            if self._closed:
+                raise RuntimeError("AdaptivePriorityQueue is closed")
             if isinstance(request_or_item, ScheduledItem):
                 item = request_or_item
                 item.mark_enqueued(now_ms)

@@ -424,7 +424,9 @@ async def run_scenario_baseline(
     p0_e2e: dict[str, float] = {}
     p1_queue_waits: list[float] = []
     p1_e2e: list[float] = []
+    bg_e2e: list[float] = []
     gt_urgent_e2e: dict[str, float] = {}
+    silent_decisions = 0
 
     recalled_interrupt_ids: set[str] = set()
     recalled_defer_ids: set[str] = set()
@@ -453,7 +455,7 @@ async def run_scenario_baseline(
     failure_cases: list[FailureCaseRecord] = []
 
     def _apply_due_chat_rules(up_to_ms: int) -> None:
-        nonlocal chat_rule_cursor, chat_rules_applied
+        nonlocal chat_rule_cursor, chat_rules_applied, current_focus
         if rule_store is None:
             return
         while (
@@ -467,6 +469,14 @@ async def run_scenario_baseline(
                 if actions:
                     res = rule_store.apply_actions(actions, now_ms=clock.now_ms())
                     chat_rules_applied += len(res.applied)
+                    if res.focus_changed_to is not None:
+                        current_focus = res.focus_changed_to
+                        if l2_decider is not None and current_focus == FocusState.IDLE:
+                            flushed_alerts = l2_decider.flush_deferred_on_focus_change(
+                                current_focus, now_ms=clock.now_ms()
+                            )
+                            if flushed_alerts:
+                                _on_deferred_alerts_delivered(flushed_alerts)
 
     def _apply_feedback_hooks(
         member_event_ids: list[str],
@@ -516,10 +526,11 @@ async def run_scenario_baseline(
         nonlocal interrupt_alerts_delivered, true_interrupt_alerts, false_interrupt_alerts
         nonlocal duplicate_spam_interrupts, defer_alerts_enqueued, true_defer_alerts
         nonlocal focus_interrupt_alerts, focus_false_interrupt_alerts
-        nonlocal cross_source_linked_decisions
+        nonlocal cross_source_linked_decisions, silent_decisions
 
         completed_ms = clock.now_ms()
         ep_lat = float(max(0, completed_ms - origin_ms))
+        bg_e2e.append(ep_lat)
         if lane_priority == Priority.P1_URGENT and use_cascade:
             p1_queue_waits.append(result.queue_wait_ms)
             p1_e2e.append(ep_lat)
@@ -527,6 +538,8 @@ async def run_scenario_baseline(
             cross_source_linked_decisions += 1
         if result.shed:
             return
+        if action == ReminderAction.SILENT_LOG:
+            silent_decisions += 1
 
         for eid in member_event_ids:
             prev_act = event_final_action.get(eid)
@@ -769,8 +782,15 @@ async def run_scenario_baseline(
                 due_batch = fixed_batcher.next_flush_deadline_ms()
             due_clk = clock.next_waiter_ms()
             due_def = pref.next_deferred_deadline_ms() if pref is not None else None
+            due_rule = (
+                pending_chat_rule_times[chat_rule_cursor]
+                if chat_rule_cursor < len(pending_chat_rule_times)
+                else None
+            )
             candidates = [
-                ts for ts in (due_batch, due_clk, due_def) if ts is not None and ts <= target_ms
+                ts
+                for ts in (due_batch, due_clk, due_def, due_rule)
+                if ts is not None and ts <= target_ms
             ]
             if not candidates:
                 break
@@ -778,6 +798,9 @@ async def run_scenario_baseline(
             if next_ts > clock.now_ms():
                 await clock.advance_to(next_ts)
             await _settle()
+            if due_rule is not None and clock.now_ms() >= due_rule:
+                _apply_due_chat_rules(clock.now_ms())
+                await _settle()
             if due_batch is not None and clock.now_ms() >= due_batch:
                 if coalescer is not None:
                     flushed = coalescer.flush_due(clock.now_ms())
@@ -1171,6 +1194,8 @@ async def run_scenario_baseline(
         raw_p1_queue_waits_ms=p1_queue_waits,
         raw_p1_e2e_ms=p1_e2e,
         raw_gt_urgent_e2e_ms=gt_e2e_vals,
+        raw_bg_e2e_ms=bg_e2e,
+        l2_silent_count=l2_stats.silent_log_count if l2_stats is not None else silent_decisions,
     )
 
 
@@ -1434,8 +1459,8 @@ async def evaluate_real_capture_trace(
 
         l2_int = q.interrupt_alerts_delivered
         l2_def = q.defer_alerts_enqueued
-        l2_sil = max(0, eff.llm_calls_completed - l2_int - l2_def - eff.foreground_queries)
-        lat_samples = run_res.raw_p1_e2e_ms or run_res.raw_p0_e2e_ms
+        l2_sil = run_res.l2_silent_count
+        lat_samples = run_res.raw_bg_e2e_ms or run_res.raw_p1_e2e_ms or run_res.raw_p0_e2e_ms
         p95_lat = percentile_nearest_rank(lat_samples, 95.0) if lat_samples else 0.0
 
         raw_results.append(

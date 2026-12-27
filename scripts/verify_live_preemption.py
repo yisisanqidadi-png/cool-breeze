@@ -686,7 +686,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Verify Cool Breeze single-slot preemption on a real local LLM server."
     )
-    parser.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    parser.add_argument("--base-url", default=None)
     parser.add_argument("--model", default="Qwen3-4B-Instruct-2507-Q4_K_M")
     parser.add_argument("--launch-llama-server", type=Path, default=None)
     parser.add_argument("--model-path", type=Path, default=None)
@@ -709,6 +709,12 @@ def main() -> None:
     )
     parser.add_argument("--report-json", type=Path, default=None)
     args = parser.parse_args()
+    if args.base_url is None:
+        args.base_url = (
+            f"http://{args.host}:{args.port}/v1"
+            if args.launch_llama_server
+            else "http://127.0.0.1:8080/v1"
+        )
     if args.launch_llama_server and not args.model_path:
         parser.error("--model-path is required when --launch-llama-server is set")
     asyncio.run(_run_all(args))

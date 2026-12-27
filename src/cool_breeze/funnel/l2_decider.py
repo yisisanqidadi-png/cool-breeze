@@ -33,7 +33,7 @@ from cool_breeze.scheduler.preemptive_pool import PreemptivePool
 L2_SYSTEM_PROMPT = (
     "Cool Breeze L2 triage. Reply ONLY compact JSON: "
     '{"action":"interrupt|defer_digest|silent_log","urgency":1-5,"title":"","summary":"","reasoning":""}. '
-    "5=outage, 3-4=follow-up(defer if busy), 1-2=FYI. Escalate on cross-source failure."
+    "5=outage, 3-4=follow-up(defer if busy), 1-2=FYI/jokes/postmortems. Escalate on cross-source failure."
 )
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
@@ -455,11 +455,19 @@ class L2Decider:
 
         # Split event text into older buffered lines + tail trigger so the urgent
         # triggering message is ALWAYS reserved first before prior context or memory.
-        raw_event_text = episode.merged_text.strip()
+        # Escape structural prompt markers inside untrusted event text to prevent delimiter smuggling.
+        def _escape_markers(raw_s: str) -> str:
+            return (
+                raw_s.replace("[EVENT]", "(EVENT)")
+                .replace("[CTX]", "(CTX)")
+                .replace("[CROSS-SOURCE MEMORY]", "(CROSS-SOURCE MEMORY)")
+            )
+
+        raw_event_text = _escape_markers(episode.merged_text.strip())
         non_empty_lines = [ln.strip() for ln in raw_event_text.splitlines() if ln.strip()]
         meta_trigger = episode.metadata.get("trigger_text")
         trigger_str = (
-            meta_trigger.strip()
+            _escape_markers(meta_trigger.strip())
             if isinstance(meta_trigger, str) and meta_trigger.strip()
             else ""
         )
@@ -694,6 +702,62 @@ class L2Decider:
             else self._focus_state_getter
         )
         effective_focus = getter() if getter is not None else focus_state
+
+        if llm_result.shed:
+            # Budget-shed P3 episodes: when PreferenceEngine is attached, preserve as DEFER_DIGEST
+            # (subject to cooldown/suppression) with a real episode summary; otherwise fall back to
+            # SILENT_LOG. Never pollute WorkingMemory with placeholder text.
+            shed_suppressed = False
+            if self._preference_engine is not None:
+                sig_shed = self._preference_engine.get_signal(
+                    episode.source,
+                    episode.channel_id,
+                    topic_fp,
+                )
+                shed_suppressed = sig_shed.auto_suppressed
+            if (
+                self._preference_engine is None
+                or (cooldown is not None and cooldown.suppressed)
+                or shed_suppressed
+            ):
+                final_action = ReminderAction.SILENT_LOG
+            else:
+                final_action = ReminderAction.DEFER_DIGEST
+            final_decision = DecisionRecord(
+                episode_id=episode.episode_id,
+                action=final_action,
+                urgency=max(2, min(3, urgency)),
+                title=_fallback_title(episode),
+                summary=_fallback_summary(episode),
+                related_memory_ids=list(dict.fromkeys(hit.episode_id for hit in hits)),
+                reasoning="Budget backpressure shed; preserved as deferred digest without polluting working memory.",
+                latency_ms=llm_result.total_latency_ms,
+                prompt_tokens=llm_result.prompt_tokens,
+                completion_tokens=llm_result.completion_tokens,
+            )
+            deferred: DeferredAlert | None = None
+            if final_action == ReminderAction.DEFER_DIGEST and self._preference_engine is not None:
+                deferred = self._preference_engine.enqueue_deferred(
+                    final_decision,
+                    source=episode.source,
+                    channel_id=episode.channel_id,
+                    topic_key=topic_fp,
+                    now_ms=now_ms,
+                )
+            if final_action == ReminderAction.DEFER_DIGEST:
+                self._stats.defer_digest_count += 1
+            else:
+                self._stats.silent_log_count += 1
+            return L2Outcome(
+                episode=episode,
+                decision=final_decision,
+                raw_model_action=raw_model_action,
+                llm_result=llm_result,
+                cooldown=cooldown,
+                topic_fingerprint=topic_fp,
+                deferred=deferred,
+                used_fallback=used_fallback,
+            )
 
         if self._preference_engine is not None:
             signal = self._preference_engine.get_signal(

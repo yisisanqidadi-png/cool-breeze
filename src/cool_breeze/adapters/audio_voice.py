@@ -401,19 +401,22 @@ class AudioVoiceAdapter(BasePollingAdapter):
         self._task = asyncio.create_task(self._capture_loop(), name=f"cb-adapter-{self._name}")
 
     async def _capture_loop(self) -> None:
-        try:
-            while self._running:
+        while self._running:
+            try:
                 chunk = await self._probe.read_chunk()
                 if chunk is None:
-                    for ev in self.flush():
+                    flushed = await asyncio.to_thread(self.flush)
+                    for ev in flushed:
                         await self._publish(ev)
                     break
-                for ev in self.process_chunk(chunk):
+                events = await asyncio.to_thread(self.process_chunk, chunk)
+                for ev in events:
                     await self._publish(ev)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            self._stats.errors += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self._stats.errors += 1
+                await self._clock.sleep(0.2)
 
     async def stop(self) -> None:
         await super().stop()

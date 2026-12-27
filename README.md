@@ -3,13 +3,13 @@
 **Calm Intelligence Under High-Frequency Noise**  
 *低并发本地模型下的事件驱动 Personal Agent 框架与高频信号处理（ModelScope AIHT2027 Track 5.1）*
 
-[![Version: v0.4.0](https://img.shields.io/badge/Version-v0.4.0-0EA5E9)](pyproject.toml)
+[![Version: v0.4.1](https://img.shields.io/badge/Version-v0.4.1-0EA5E9)](pyproject.toml)
 [![CI](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml/badge.svg)](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 [![Track: AIHT2027 5.1](https://img.shields.io/badge/ModelScope-AIHT2027%20Track%205.1-624AFF)](https://modelscope.cn/)
 [![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T-0071C5)](https://www.intel.com/)
-[![Tests: 253 passed](https://img.shields.io/badge/Tests-253%20passed-22C55E)](tests/)
+[![Tests: 263 passed](https://img.shields.io/badge/Tests-263%20passed-22C55E)](tests/)
 [![ModelScope Studio](https://img.shields.io/badge/ModelScope-Live%20Studio-624AFF)](https://modelscope.cn/studios/star1794/Coolbrezze)
 
 > **GitHub 仓库**: [https://github.com/yisisanqidadi-png/cool-breeze](https://github.com/yisisanqidadi-png/cool-breeze)  
@@ -37,8 +37,8 @@
 - **Chat 自然语言动态规则定制与实况接地**：P0 对话实时接地当前专注态、活跃规则、近期工作记忆与延后队列；支持双轨解析自然语言指令（如“接下来 30 分钟静默 #marketing-bot，重点关注 客户演示”），写入 SQLite `dynamic_rules` 即刻生效于 L0/L1，支持一键撤销（`/api/rules/undo`）并内置 **`urgency=5` 安全护栏**防止软静音漏掉真故障。
 - **四模态双模式适配器与严格隐私守卫**：覆盖 **① 办公文本与工作区/Git**（IM/邮件/日历/Watchdog/Win32 专注态）、**② 宿主机设备遥测**（`device_telemetry`，零依赖 Win32 `ctypes`/procfs 1Hz 死区采样）、**③ 环境语音 VAD/可选 CPU ASR**（`audio_voice`）、**④ 桌面摄像头帧差与智能眼镜视觉协议**（`camera_vision`）；全部支持真机与回放双模式，绝不 Hook QQ/微信，绝不落盘原始音视频帧或原始窗口标题。
 - **`BreezeBench-v1 / v2` 消融基准与真实两日采集验证**：
-  - 原版未改动的 `BreezeBench-v1`（`S1`–`S5`）达成 **`B3` Token 节省 `-82.4%`（≥ 80% 硬指标）**、调用压缩 **`-85.0%`**、`F1 = 1.00`、`FIR = 0.0%`；
-  - 扩展 `BreezeBench-v2`（新增 `S6` 四模态 + Chat 动态规则与 `S7` 对抗性硬例）达成全 7 场景 **Token `-84.6%`** 并输出 **5 例诚实 Failure Case Analysis**；
+  - 原版未改动的 `BreezeBench-v1`（`S1`–`S5`）达成 **`B3` Token 节省 `-82.1%`（≥ 80% 硬指标）**、调用压缩 **`-85.0%`**、`F1 = 1.00`、`FIR = 0.0%`；
+  - 扩展 `BreezeBench-v2`（新增 `S6` 四模态 + Chat 动态规则与 `S7` 对抗性硬例）达成全 7 场景 **Token `-84.3%`** 并输出 **5 例诚实 Failure Case Analysis**；
   - 在 825 条本机真实两日桌面采集轨迹上，`B3` 将 `272` 次日常文件变动引发的 `59,237` 无效 Token 降至 **`0`（`-100.0%`）**，`161` 次 `deep_work` 期间 **`0` 误打断**。
 
 ---
@@ -131,10 +131,10 @@ flowchart TD
 | 评测套件 & 基线（微平均汇总，`concurrency=1`） | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | FIR | P0 P95 | GT 急事 P95 | 云溢流 / 隐私泄漏 |
 | :--- | ---: | ---: | :---: | ---: | ---: | ---: | :---: |
 | **v1 (`S1–S5`) · B0 Naive FIFO** | `633` | `124,331` | `0.75 / 0.88 / 0.81` | `0.9%` | `590,495 ms` | `727,974 ms` | `0.0% / 0` |
-| **v1 (`S1–S5`) · B3 Cool Breeze (Full Local)** | **`95 (-85.0%)`** | **`21,869 (-82.4%)`** | **`1.00 / 1.00 / 1.00`** | **`0.0%`** | **`2,651 ms`** | **`4,185 ms`** | **`0.0% / 0`** |
-| **v1 (`S1–S5`) · B4 Hybrid Spillover (Opt)** | `89 (-85.9%)` | `20,489 (-83.5%)` | `1.00 / 1.00 / 1.00` | `0.0%` | `2,651 ms` | `4,185 ms` | `10.1% / 0` |
+| **v1 (`S1–S5`) · B3 Cool Breeze (Full Local)** | **`95 (-85.0%)`** | **`22,298 (-82.1%)`** | **`1.00 / 1.00 / 1.00`** | **`0.0%`** | **`2,651 ms`** | **`4,202 ms`** | **`0.0% / 0`** |
+| **v1 (`S1–S5`) · B4 Hybrid Spillover (Opt)** | `89 (-85.9%)` | `20,884 (-83.2%)` | `1.00 / 1.00 / 1.00` | `0.0%` | `2,651 ms` | `4,202 ms` | `10.1% / 0` |
 | **v2 (`S1–S7`) · B0 Naive FIFO** | `840` | `165,729` | `0.75 / 0.81 / 0.78` | `0.8%` | `590,495 ms` | `619,175 ms` | `0.0% / 0` |
-| **v2 (`S1–S7`) · B3 Cool Breeze (Full Local)** | **`114 (-86.4%)`** | **`25,583 (-84.6%)`** | **`0.92 / 0.88 / 0.90`** | **`0.3%`** | **`2,651 ms`** | **`4,182 ms`** | **`0.0% / 0`** |
+| **v2 (`S1–S7`) · B3 Cool Breeze (Full Local)** | **`114 (-86.4%)`** | **`26,090 (-84.3%)`** | **`0.92 / 0.88 / 0.90`** | **`0.3%`** | **`2,651 ms`** | **`4,199 ms`** | **`0.0% / 0`** |
 | **真实两日采集（825 条, 62 bg/min）· B0 → B3** | **`272 → 0 (-100%)`** | **`59,237 → 0 (-100%)`** | `161 deep_work / 0 误打断` | **`0.0%`** | — | — | **`0.0% / 0`** |
 
 > **诚实边界说明**：`S7_adversarial_hard_cases` 刻意保留了 3 例零词法重叠口语急事漏报（FN）与 2 例反讽/历史复盘误报（FP），详见 [BREEZEBENCH_V2_REPORT.md §3](docs/BREEZEBENCH_V2_REPORT.md) Failure Case Analysis。
@@ -192,7 +192,7 @@ cool-breeze/
 │   ├── V04_SPEC.md                  # v0.4 验收规范与 AIHT2027 Track 5.1 对齐矩阵
 │   ├── ARCHITECTURE.md              # 详细架构、漏斗公式、抢占时序与存储设计
 │   ├── INTEGRATION_GUIDE.md         # Linger / 外部 Agent 零侵入桥接与 NPU 部署指南
-│   ├── BREEZEBENCH_V1_REPORT.md     # BreezeBench-v1 (S1–S5) 全量消融报告 (Token -82.4%)
+│   ├── BREEZEBENCH_V1_REPORT.md     # BreezeBench-v1 (S1–S5) 全量消融报告 (Token -82.1%)
 │   ├── BREEZEBENCH_V2_REPORT.md     # BreezeBench-v2 (S1–S7) + Failure Case + 真实两日轨迹报告
 │   └── REGISTRATION_KIT.md          # ModelScope AIHT2027 参赛报名与简介速查包
 ├── configs/
@@ -214,7 +214,7 @@ cool-breeze/
 │   ├── eval/                        # BreezeBench-v1/v2 场景、指标、Failure Analysis 与真实回放
 │   ├── adapters/                    # 四模态只读适配器（专注态/工作区/遥测/语音/视觉/Webhook/脱敏录制）
 │   └── web/                         # FastAPI + WebSocket 双模式实时抢占甘特看板与规则面板
-└── tests/                           # 253 项全覆盖单元、抢占、记忆、规则、四模态、CLI、创空间与评测回归测试
+└── tests/                           # 263 项全覆盖单元、抢占、记忆、规则、四模态、安全加固、CLI、创空间与评测回归测试
 ```
 
 ---
@@ -227,8 +227,9 @@ cool-breeze/
 | **Sprint 1 (`v0.2`)** | 已完成 | L1 四分量轻量初筛、SQLite WAL+FTS5 双层记忆/冷却/延后回滚、L2 跨源升级 |
 | **Sprint 2 (`v0.3`)** | 已完成 | `BreezeBench-v1`（`S1`–`S5` × `B0`–`B4`）全量消融与隐私传递污点隔离 |
 | **Sprint 3 Step 1–2** | 已完成 | 零侵入 Win32 专注态/工作区/Webhook 采集录制、双模式 FastAPI+WS 实时抢占甘特看板 |
-| **v0.4 Step 1–4** | **已完成** | P0 实况接地 + Chat 自然语言动态规则 + 四模态双模式适配器 + 原版 `S1–S5` **-82.4% Token** + `2B-Lite` 三层神经 L1 + `BreezeBench-v2`（`S6/S7`/Failure Analysis/825 条真实轨迹）+ 统一 `cool-breeze` CLI & Linger 桥接文档 |
+| **v0.4 Step 1–4** | **已完成** | P0 实况接地 + Chat 自然语言动态规则 + 四模态双模式适配器 + 原版 `S1–S5` **-82.1% Token** + `2B-Lite` 三层神经 L1 + `BreezeBench-v2`（`S6/S7`/Failure Analysis/825 条真实轨迹）+ 统一 `cool-breeze` CLI & Linger 桥接文档 |
 | **v0.4 Step 5（参赛发布包）** | **已完成** | 1 页 AIHT2027 开题 Proposal、魔搭创空间（S1–S7 + 四模态即点即播）& `BreezeBench-v2` 数据集 Card、3 分钟演示视频分镜脚本与双平台互链清单 |
+| **v0.4.1（全面审计加固）** | **已完成** | 修复全仓 6 项 P0 + 核心 P1/P2 隐患：创空间跨站 iframe 会话（Header+WS 令牌）与无状态 `/api/health`、XSS/CSRF/隐私脱敏加固、规则作用域与 L1/L2 护栏、NPU 静态形状与降级、CLI 回调与多模态线程安全（263 项测试全绿） |
 
 ---
 

@@ -13,6 +13,7 @@ to disk or attached to `RawEvent.metadata`; all emitted events default to
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -71,6 +72,7 @@ class OpenCVCameraProbe:
         self._cap: Any = None
         self._cv2: Any = None
         self._prev_gray: Any = None
+        self._cap_lock = threading.Lock()
 
     @property
     def backend_name(self) -> str:
@@ -93,30 +95,38 @@ class OpenCVCameraProbe:
         self._cap = cap
 
     def _sample_blocking(self) -> VisionFrameSummary | None:
-        self._open_blocking()
-        ok, frame = self._cap.read()
-        if not ok or frame is None:
-            return None
-        cv2 = self._cv2
-        small = cv2.resize(frame, (160, 120))
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        mean_luma = float(gray.mean())
-        motion_ratio = 0.0
-        if self._prev_gray is not None:
-            diff = cv2.absdiff(self._prev_gray, gray)
-            changed = int((diff > self._diff_pixel_threshold).sum())
-            motion_ratio = changed / float(gray.size)
-        self._prev_gray = gray
-        ts = self._clock.now_ms() if self._clock is not None else 0
-        # Presence heuristic: camera covered/pitch dark or long zero motion handled upstream.
-        present = mean_luma >= 12.0
-        return VisionFrameSummary(
-            timestamp_ms=ts,
-            motion_ratio=round(motion_ratio, 4),
-            mean_luma=round(mean_luma, 1),
-            person_present=present if motion_ratio > 0.005 else None,
-            hardware_kind="camera",
-        )
+        with self._cap_lock:
+            self._open_blocking()
+            if self._cap is None:
+                return None
+            ok, frame = self._cap.read()
+            if not ok or frame is None:
+                return None
+            cv2 = self._cv2
+            small = cv2.resize(frame, (160, 120))
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+            mean_luma = float(gray.mean())
+            motion_ratio = 0.0
+            if self._prev_gray is not None:
+                diff = cv2.absdiff(self._prev_gray, gray)
+                changed = int((diff > self._diff_pixel_threshold).sum())
+                motion_ratio = changed / float(gray.size)
+            self._prev_gray = gray
+            ts = self._clock.now_ms() if self._clock is not None else 0
+            # Covered/pitch-dark lens -> explicitly away (`False`); otherwise require real motion (>=5%).
+            if mean_luma < 12.0:
+                person_present: bool | None = False
+            elif motion_ratio >= 0.05:
+                person_present = True
+            else:
+                person_present = None
+            return VisionFrameSummary(
+                timestamp_ms=ts,
+                motion_ratio=round(motion_ratio, 4),
+                mean_luma=round(mean_luma, 1),
+                person_present=person_present,
+                hardware_kind="camera",
+            )
 
     async def read_frame_summary(self) -> VisionFrameSummary | None:
         summary = await asyncio.to_thread(self._sample_blocking)
@@ -124,12 +134,16 @@ class OpenCVCameraProbe:
             await self._clock.sleep(self._poll_interval_ms / 1000.0)
         return summary
 
+    def _close_blocking(self) -> None:
+        with self._cap_lock:
+            cap = self._cap
+            self._cap = None
+            self._prev_gray = None
+            if cap is not None:
+                cap.release()
+
     async def close(self) -> None:
-        cap = self._cap
-        self._cap = None
-        self._prev_gray = None
-        if cap is not None:
-            await asyncio.to_thread(cap.release)
+        await asyncio.to_thread(self._close_blocking)
 
 
 class WearableGlassesReplayProbe:
@@ -371,17 +385,21 @@ class CameraVisionAdapter(BasePollingAdapter):
         self._task = asyncio.create_task(self._capture_loop(), name=f"cb-adapter-{self._name}")
 
     async def _capture_loop(self) -> None:
-        try:
-            while self._running:
+        while self._running:
+            try:
                 frame = await self._probe.read_frame_summary()
                 if frame is None:
-                    break
+                    if self._probe.backend_name == "replay":
+                        break
+                    await self._clock.sleep(0.25)
+                    continue
                 for ev in self.process_frame(frame):
                     await self._publish(ev)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            self._stats.errors += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self._stats.errors += 1
+                await self._clock.sleep(0.25)
 
     async def stop(self) -> None:
         await super().stop()

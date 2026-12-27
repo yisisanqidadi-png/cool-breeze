@@ -313,6 +313,8 @@ class L0Coalescer:
             expired = [k for k, ts in self._dedup_cache.items() if (now_ts - ts) >= ttl_ms]
             for k in expired:
                 del self._dedup_cache[k]
+            while len(self._dedup_cache) > 8192:
+                self._dedup_cache.pop(next(iter(self._dedup_cache)))
 
         dedup_key = (
             event.source,
@@ -370,15 +372,45 @@ class L0Coalescer:
         merged_metadata: dict[str, Any] = {}
         senders: list[str] = []
         seen_senders: set[str] = set()
+        _strip_keys = frozenset(
+            {
+                "raw_audio",
+                "audio_bytes",
+                "pcm_bytes",
+                "raw_frame",
+                "image_bytes",
+                "frame_bytes",
+                "screenshot_bytes",
+                "raw_window_title",
+                "window_title",
+                "urgent_reason",
+                "fast_track_reason",
+                "trigger_text",
+                "trigger_sender",
+                "trigger_metadata",
+                "event_entries",
+                "senders",
+                "_caller_event_id",
+            }
+        )
         for ev in events:
             if ev.metadata:
-                merged_metadata.update(ev.metadata)
+                for k, v in ev.metadata.items():
+                    if str(k).strip().lower() not in _strip_keys:
+                        merged_metadata[k] = v
             if ev.sender not in seen_senders:
                 seen_senders.add(ev.sender)
                 senders.append(ev.sender)
 
         merged_metadata["senders"] = senders
-        if any(bool(ev.metadata.get("privacy_sensitive", False)) for ev in events):
+        if any(
+            bool(ev.metadata.get("privacy_sensitive", False))
+            or (
+                ev.source in (EventSource.AUDIO_VOICE, EventSource.CAMERA_VISION)
+                and ev.metadata.get("privacy_sensitive") is not False
+            )
+            for ev in events
+        ):
             merged_metadata["privacy_sensitive"] = True
         if len(events) > 1:
             merged_metadata["event_entries"] = [
@@ -475,9 +507,12 @@ class L0Coalescer:
 
         # 3. Evaluate urgency & dynamic user rules BEFORE noise filtering and deduplication so
         #    urgency upgrades and watch/VIP rules are never suppressed by noise or prior dupes.
+        #    Use trusted clock time (not untrusted event.timestamp_ms) for rule TTL expiry so
+        #    future-skewed payloads can never prematurely expire SQLite rules.
+        rule_now_ms = self._clock.now_ms()
         hard_urgent_reason = self._urgent_reason(event)
         dynamic_boost_reason = (
-            self._rule_store.match_boost(event, now_ms=event.timestamp_ms)
+            self._rule_store.match_boost(event, now_ms=rule_now_ms)
             if self._rule_store is not None
             else None
         )
@@ -486,7 +521,7 @@ class L0Coalescer:
                 event,
                 is_critical_urgent=(hard_urgent_reason is not None),
                 is_boosted=(dynamic_boost_reason is not None),
-                now_ms=event.timestamp_ms,
+                now_ms=rule_now_ms,
             )
             if mute_rule is not None:
                 subtle_critical = (

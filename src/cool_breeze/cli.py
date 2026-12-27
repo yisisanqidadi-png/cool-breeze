@@ -335,7 +335,9 @@ def collect_probe_report(
 async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
     """Run Cool Breeze headless event-driven Personal Agent daemon until stopped or timed out."""
     cfg = ReplayConfig()
-    if args.config is not None and args.config.exists():
+    if args.config is not None:
+        if not args.config.exists():
+            raise SystemExit(f"Config file not found: {args.config}")
         cfg, _ = load_replay_config(args.config)
 
     clock = RealClock()
@@ -368,10 +370,13 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
     sink = ConsoleNotifierSink()
 
     async def _on_decision(outcome: Any) -> None:
-        await sink.notify(outcome)
+        await sink.deliver_decision(
+            outcome.decision,
+            event_ids=list(outcome.episode.event_ids),
+        )
 
     async def _on_deferred_flush(alerts: list[Any]) -> None:
-        await sink.notify_digest(alerts)
+        await sink.deliver_digest(alerts)
 
     db_path = Path(args.db) if args.db else ":memory:"
     runtime = CoolBreezeRuntime(
@@ -392,7 +397,7 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
 
     manager = AdapterManager(runtime.bus)
     out_dir = args.out_dir.resolve()
-    if not args.no_focus:
+    if not args.no_focus and sys.platform == "win32":
         manager.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
     if not args.no_workspace:
         watch_paths = [p.resolve() for p in (args.watch or [Path.cwd()])]
@@ -429,26 +434,27 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
             )
         )
 
-    await runtime.start()
-    if recorder is not None:
-        await recorder.start(runtime.bus)
-    await manager.start_all()
-
-    webhook_url = (
-        f"http://127.0.0.1:{webhook_adapter.bound_port}/events"
-        if webhook_adapter is not None and webhook_adapter.bound_port is not None
-        else None
-    )
-    if not args.quiet:
-        print(
-            f"[Cool Breeze v{__version__}] Headless daemon started | "
-            f"provider={provider.name} | l1={l1_backend.name} | "
-            f"adapters={[a.name for a in manager.adapters]}"
-        )
-        if webhook_url:
-            print(f"[Cool Breeze] Local loopback webhook ingress: POST {webhook_url}")
-
+    webhook_url: str | None = None
     try:
+        await runtime.start()
+        if recorder is not None:
+            await recorder.start(runtime.bus)
+        await manager.start_all()
+
+        webhook_url = (
+            f"http://127.0.0.1:{webhook_adapter.bound_port}/events"
+            if webhook_adapter is not None and webhook_adapter.bound_port is not None
+            else None
+        )
+        if not args.quiet:
+            print(
+                f"[Cool Breeze v{__version__}] Headless daemon started | "
+                f"provider={provider.name} | l1={l1_backend.name} | "
+                f"adapters={[a.name for a in manager.adapters]}"
+            )
+            if webhook_url:
+                print(f"[Cool Breeze] Local loopback webhook ingress: POST {webhook_url}")
+
         if args.duration_sec is not None:
             await asyncio.sleep(max(0.0, float(args.duration_sec)))
         else:
@@ -457,15 +463,18 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
-        await manager.stop_all()
+        with contextlib.suppress(Exception):
+            await manager.stop_all()
         if recorder is not None:
-            await recorder.stop()
-        await runtime.drain_and_stop()
+            with contextlib.suppress(Exception):
+                await recorder.stop()
+        with contextlib.suppress(Exception):
+            await runtime.drain_and_stop()
         if isinstance(provider, OpenAICompatProvider):
             with contextlib.suppress(Exception):
                 await provider.aclose()
 
-    return {
+    summary = {
         "provider": provider.name,
         "l1_backend": l1_backend.name,
         "adapters": [a.name for a in manager.adapters],
@@ -474,6 +483,9 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
         "decisions": len(runtime.decisions),
         "errors": len(runtime.errors),
     }
+    if not args.quiet:
+        print(f"[Cool Breeze] Daemon stopped: {json.dumps(summary, ensure_ascii=False)}")
+    return summary
 
 
 async def _run_record_command(args: argparse.Namespace) -> dict[str, Any]:
@@ -510,7 +522,7 @@ async def _run_record_command(args: argparse.Namespace) -> dict[str, Any]:
         )
     )
     manager = AdapterManager(bus)
-    if not args.no_focus:
+    if not args.no_focus and sys.platform == "win32":
         manager.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
     if not args.no_workspace:
         watch_paths = [p.resolve() for p in (args.watch or [Path.cwd()])]
@@ -538,9 +550,10 @@ async def _run_record_command(args: argparse.Namespace) -> dict[str, Any]:
     if args.camera:
         manager.add(CameraVisionAdapter(config=CameraVisionConfig(), clock=clock))
 
-    await recorder.start(bus)
-    await manager.start_all()
+    summary_path: Path | None = None
     try:
+        await recorder.start(bus)
+        await manager.start_all()
         if args.duration_sec is not None:
             await asyncio.sleep(max(0.0, float(args.duration_sec)))
         else:
@@ -548,9 +561,11 @@ async def _run_record_command(args: argparse.Namespace) -> dict[str, Any]:
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
-        await manager.stop_all()
+        with contextlib.suppress(Exception):
+            await manager.stop_all()
         bus.close()
-        summary_path = await recorder.stop()
+        with contextlib.suppress(Exception):
+            summary_path = await recorder.stop()
 
     result = recorder.stats.to_dict()
     result["summary_path"] = str(summary_path) if summary_path is not None else None
@@ -643,7 +658,11 @@ def _cmd_bench(args: argparse.Namespace) -> None:
         )
         info_dict = neural_backend.info.model_dump(mode="json")
         extra_md.append(format_neural_ablation_markdown(lex_report, neu_report, info_dict))
-        extra_json["neural_ablation"] = {"neural_backend_info": info_dict}
+        extra_json["neural_ablation"] = {
+            "neural_backend_info": info_dict,
+            "lexical_summaries": [s.model_dump(mode="json") for s in lex_report.baseline_summaries],
+            "neural_summaries": [s.model_dump(mode="json") for s in neu_report.baseline_summaries],
+        }
 
     real_path: Path | None = args.real_capture
     prior_skipped = 0
@@ -709,7 +728,9 @@ def _cmd_dashboard(args: argparse.Namespace) -> None:
         )
 
     repo_root = _default_repo_root()
-    cfg_path = args.config if (args.config and args.config.exists()) else None
+    if args.config is not None and not args.config.exists():
+        raise SystemExit(f"Replay config file not found: {args.config}")
+    cfg_path = args.config if args.config else None
     cfg = DashboardConfig(
         mode=args.mode,
         repo_root=repo_root,
@@ -830,8 +851,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--audio", action="store_true")
     p_rec.add_argument("--camera", action="store_true")
     p_rec.add_argument("--duration-sec", type=float, default=None)
-    p_rec.add_argument("--rebase", type=Path, default=None)
-    p_rec.add_argument("--merge", nargs="+", type=Path, default=None)
+    p_rec_mode = p_rec.add_mutually_exclusive_group()
+    p_rec_mode.add_argument("--rebase", type=Path, default=None)
+    p_rec_mode.add_argument("--merge", nargs="+", type=Path, default=None)
     p_rec.add_argument("--rebase-out", type=Path, default=Path("data/captures/rebased_merged.jsonl"))
     p_rec.add_argument("--max-gap-ms", type=int, default=15_000)
 

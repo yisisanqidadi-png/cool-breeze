@@ -199,12 +199,14 @@ class WorkingMemory:
 
         db = self.store.connection
         use_fts = self.store.fts5_available
-        sorted_entities = sorted(entities)
+        # Bound SQLite IN/FTS5 parameters cleanly (avoids 32k variable limit & O(N) OR-query stalls).
+        sorted_entities = sorted(entities)[:64]
+        ranked_tokens = sorted(tokens, key=lambda t: (-len(t), t))[:48]
         ent_placeholders = ", ".join("?" for _ in sorted_entities)
 
         # Indexed retrieval: combine FTS5 matches + indexed entity table without full-window scan.
-        if use_fts and tokens and sorted_entities:
-            query = " OR ".join(f'"{token}"' for token in sorted(tokens))
+        if use_fts and ranked_tokens and sorted_entities:
+            query = " OR ".join(f'"{token}"' for token in ranked_tokens)
             rows = db.execute(
                 f"""WITH fts_matches AS MATERIALIZED (
                        SELECT rowid, -bm25(working_episodes_fts) AS score
@@ -232,8 +234,8 @@ class WorkingMemory:
                      AND e.urgency >= ?""",
                 (query, *sorted_entities, now - window, now, episode.episode_id, min_urgency),
             )
-        elif use_fts and tokens:
-            query = " OR ".join(f'"{token}"' for token in sorted(tokens))
+        elif use_fts and ranked_tokens:
+            query = " OR ".join(f'"{token}"' for token in ranked_tokens)
             rows = db.execute(
                 """WITH fts_matches AS MATERIALIZED (
                        SELECT rowid, -bm25(working_episodes_fts) AS score
@@ -246,7 +248,7 @@ class WorkingMemory:
                      AND e.urgency >= ?""",
                 (query, now - window, now, episode.episode_id, min_urgency),
             )
-        elif sorted_entities and (not tokens):
+        elif sorted_entities and (not ranked_tokens):
             rows = db.execute(
                 f"""WITH entity_matches AS MATERIALIZED (
                        SELECT episode_id, COUNT(*) AS entity_overlap
@@ -276,7 +278,11 @@ class WorkingMemory:
                 overlap = int(row["entity_overlap"])
             else:
                 overlap = len(entities.intersection(entity.lower() for entity in stored))
-            row_meaningful = _meaningful_tokens(row["search_tokens"])
+            row_meaningful = {
+                tok
+                for tok in str(row["search_tokens"]).split()
+                if tok not in _RETRIEVAL_STOPWORDS and (not tok.isascii() or len(tok) >= 2)
+            }
             matched_tokens = tokens.intersection(row_meaningful) if tokens else set()
             if use_fts:
                 words = (row["score"] or 0.0) if matched_tokens else 0.0

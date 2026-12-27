@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from cool_breeze.eval.metrics import (
+    V2_SCENARIOS,
     BaselineId,
     BreezeBenchSuiteReport,
     FailureCaseRecord,
@@ -63,8 +64,11 @@ def format_failure_cases_markdown(
 ) -> str:
     """Render honest Failure Case Analysis section for Track 5.1 Deliverable 3."""
     target_runs = [r for r in report.runs if r.baseline == target_baseline]
-    if not target_runs:
+    if target_runs:
+        target_label = f"`{target_baseline.value}`"
+    else:
         target_runs = list(report.runs)
+        target_label = ", ".join(f"`{b.value}`" for b in report.baselines)
     cases: list[FailureCaseRecord] = [fc for r in target_runs for fc in r.failure_cases]
     if not cases:
         return ""
@@ -75,7 +79,7 @@ def format_failure_cases_markdown(
         "## 3. 失败案例分析（Failure Case Analysis — Track 5.1 Deliverable 3）",
         "",
         (
-            f"- **分析对象**: `{target_baseline.value}`（L1 后端 `{report.l1_backend_name}`），"
+            f"- **分析对象**: {target_label}（L1 后端 `{report.l1_backend_name}`），"
             f"共检出 **{len(cases)}** 例失败样本"
             f"（`FN-interrupt={by_type['false_negative_interrupt']}`, "
             f"`FP-interrupt={by_type['false_positive_interrupt']}`, "
@@ -113,7 +117,7 @@ def format_suite_markdown(report: BreezeBenchSuiteReport) -> str:
     """Render a publication-ready Markdown ablation report for `BreezeBenchSuiteReport`."""
     sc_range = (
         f"S1–S{len(report.scenarios)}"
-        if report.scenarios and report.scenarios[0] == ScenarioId.S1_BURST_NOISE
+        if report.scenarios and tuple(report.scenarios) == V2_SCENARIOS[: len(report.scenarios)]
         else f"{len(report.scenarios)} Scenarios"
     )
     lines: list[str] = [
@@ -203,6 +207,8 @@ def format_neural_ablation_markdown(
     neural_info: dict[str, Any],
 ) -> str:
     """Render honest 2B-Lite Lexical vs Neural L1 backend ablation & NPU probe section."""
+    if not lexical_report.baseline_summaries or not neural_report.baseline_summaries:
+        return ""
     lex_b3 = next(
         (s for s in lexical_report.baseline_summaries if s.baseline == BaselineId.B3_COOL_BREEZE),
         lexical_report.baseline_summaries[-1],
@@ -211,6 +217,7 @@ def format_neural_ablation_markdown(
         (s for s in neural_report.baseline_summaries if s.baseline == BaselineId.B3_COOL_BREEZE),
         neural_report.baseline_summaries[-1],
     )
+    bl_heading = lex_b3.baseline.value
     active_tier = neural_info.get("active_tier", "lexical_fallback")
     active_device = neural_info.get("active_device", "cpu_lexical")
     is_neural = bool(neural_info.get("is_neural_active", False))
@@ -228,7 +235,7 @@ def format_neural_ablation_markdown(
         [
             "- **启用真实 NPU / ONNX INT8 命令**: `pip install -e \".[neural]\"` 并放置 `BAAI/bge-small-zh-v1.5`（OpenVINO IR 或 ONNX + `tokenizer.json`）至 `models/bge-small-zh-v1.5` 后执行 `python scripts/run_breezebench.py --suite v2 --ablate-neural`。",
             "",
-            "| B3 L1 后端配置 | 激活模式 | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | FIR | L1 丢弃 / 提权 |",
+            f"| {bl_heading} L1 后端配置 | 激活模式 | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | FIR | L1 丢弃 / 提权 |",
             "| :--- | :---: | ---: | ---: | :---: | ---: | :---: |",
             (
                 f"| 默认零依赖词法 (`{lexical_report.l1_backend_name}`) | `lexical` | "

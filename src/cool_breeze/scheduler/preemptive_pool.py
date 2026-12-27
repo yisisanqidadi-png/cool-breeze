@@ -185,7 +185,7 @@ class PreemptivePool:
         self._config = config or SchedulerConfig()
         self._user_on_slot_event = on_slot_event
 
-        self._telemetry: list[SlotEvent] = []
+        self._telemetry: deque[SlotEvent] = deque(maxlen=4000)
         self._token_budget = SlidingTokenBudget(
             clock=clock,
             budget_per_minute=self._config.token_budget_per_minute,
@@ -219,7 +219,7 @@ class PreemptivePool:
         self._total_prompt_tokens = 0
         self._total_completion_tokens = 0
         self._wasted_tokens = 0
-        self._queue_waits_ms: list[float] = []
+        self._queue_waits_ms: deque[float] = deque(maxlen=4000)
         self._max_observed_active_slots = 0
 
     @property
@@ -439,15 +439,12 @@ class PreemptivePool:
         }
 
     def _on_caller_withdrawn(self, item: ScheduledItem) -> None:
-        """Cancel an executing slot immediately if its last live caller withdrew."""
-        if item.has_live_waiters():
-            return
-
+        """Cancel any executing slot whose last live caller withdrew (merge/split-safe)."""
+        del item
         for slot in list(self._active_slots.values()):
-            if slot.item is item and not slot.is_reclaiming:
+            if not slot.is_reclaiming and not slot.item.has_live_waiters():
                 if not slot.worker_task.done() and slot.worker_task.cancel():
                     slot.abandoned = True
-                break
 
         self._reconcile_preemption()
 
@@ -662,16 +659,24 @@ class PreemptivePool:
                     item.resolve(shed_result)
                     continue
 
+                overflow_item: ScheduledItem | None = None
                 exec_request, degraded, overflow_item = self._prepare_execution_request(
                     item,
                     now_ms,
                 )
                 if overflow_item is not None:
-                    await self._queue.requeue_without_promotion(overflow_item, now_ms=now_ms)
-                    await self._queue.coalesce_pending(
-                        self._config.coalesce_high_watermark,
-                        now_ms=now_ms,
-                    )
+                    pending_overflow = overflow_item
+                    overflow_item = None
+                    try:
+                        await self._queue.requeue_without_promotion(pending_overflow, now_ms=now_ms)
+                        pending_overflow = None
+                        await self._queue.coalesce_pending(
+                            self._config.coalesce_high_watermark,
+                            now_ms=now_ms,
+                        )
+                    finally:
+                        if pending_overflow is not None and pending_overflow.has_live_waiters():
+                            pending_overflow.cancel_waiters()
 
                 # Re-verify caller is still waiting right before occupying the slot
                 if not item.has_live_waiters():
@@ -1073,7 +1078,7 @@ class PreemptivePool:
         marker = "\n\n[EVENT]\n"
         if marker in text or text.startswith("[EVENT]\n"):
             if marker in text:
-                prefix, event_body = text.rsplit(marker, 1)
+                prefix, event_body = text.split(marker, 1)
                 context_only = prefix.split("\n\n[CROSS-SOURCE MEMORY]", 1)[0]
             else:
                 context_only = ""

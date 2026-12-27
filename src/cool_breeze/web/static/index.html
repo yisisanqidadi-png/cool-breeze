@@ -149,7 +149,7 @@
     /* Activity log */
     .log-list { max-height: 210px; overflow-y: auto; font-family: var(--mono); font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
     .log-row { display: flex; gap: 8px; padding: 4px 7px; border-radius: 6px; background: var(--surface-2); }
-    .log-ts { color: var(--muted); shrink: 0; white-space: nowrap; }
+    .log-ts { color: var(--muted); flex-shrink: 0; white-space: nowrap; }
     .log-msg { min-width: 0; word-break: break-word; }
     .empty { font-size: 12px; color: var(--muted); padding: 14px; text-align: center; border: 1px dashed var(--border); border-radius: 8px; }
   </style>
@@ -394,9 +394,30 @@
       drawGantt();
     }
 
-    // --- API Helpers ---
+    // --- Session & API Helpers (Cookie + Header/Query fallback for cross-site Studio iframes) ---
+    let sessionId = (() => {
+      try { return sessionStorage.getItem("cb_session_id") || ""; } catch { return ""; }
+    })();
+    function rememberSession(sid) {
+      if (!sid) return;
+      sessionId = sid;
+      try { sessionStorage.setItem("cb_session_id", sid); } catch {}
+    }
+    function sessionHeaders(extra) {
+      const h = Object.assign({}, extra || {});
+      if (sessionId) h["X-Cool-Breeze-Session"] = sessionId;
+      return h;
+    }
+    async function apiFetch(url, options) {
+      const opts = Object.assign({}, options || {});
+      opts.headers = sessionHeaders(opts.headers);
+      const resp = await fetch(url, opts);
+      const hdrSid = resp.headers.get("X-Cool-Breeze-Session");
+      if (hdrSid) rememberSession(hdrSid);
+      return resp;
+    }
     async function apiPost(url, body) {
-      const resp = await fetch(url, {
+      const resp = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body || {}),
@@ -437,7 +458,7 @@
     }
     async function removeRule(rule_id) {
       try {
-        const resp = await fetch(`/api/rules/${encodeURIComponent(rule_id)}`, { method: "DELETE" });
+        const resp = await apiFetch(`/api/rules/${encodeURIComponent(rule_id)}`, { method: "DELETE" });
         if (!resp.ok) throw new Error(resp.statusText);
         const data = await resp.json();
         state.dynamic_rules = data.rules || [];
@@ -471,7 +492,12 @@
       btn.disabled = true;
       btn.textContent = "抢占推理中...";
       try {
-        await apiPost("/api/chat", { content });
+        const reply = await apiPost("/api/chat", { content });
+        if (reply && reply.request_id && !state.chat_messages.some((m) => m.request_id === reply.request_id)) {
+          state.chat_messages.push(reply);
+          if (state.chat_messages.length > 80) state.chat_messages.shift();
+          renderChat();
+        }
       } catch (e) {
         alert("P0 对话失败: " + e.message);
       } finally {
@@ -565,7 +591,7 @@
       }
       box.innerHTML = state.dynamic_rules.map((r) => {
         const cls = (r.kind === "watch_keyword" || r.kind === "add_vip") ? "live" : (r.force_mute ? "danger" : "warn");
-        return `<span class="badge ${cls}" style="gap:6px">${esc(r.description)}<button style="padding:0 5px;font-size:11px;border:none;background:transparent;color:inherit" onclick="removeRule('${esc(r.rule_id)}')" title="移除此规则">×</button></span>`;
+        return `<span class="badge ${cls}" style="gap:6px">${esc(r.description)}<button data-remove-rule="${esc(r.rule_id)}" style="padding:0 5px;font-size:11px;border:none;background:transparent;color:inherit" title="移除此规则">×</button></span>`;
       }).join("");
     }
 
@@ -577,7 +603,7 @@
       }
       box.innerHTML = state.chat_messages.slice(-25).reverse().map((c) => {
         const rcpt = c.rule_receipt
-          ? `<div style="margin-top:5px;padding:4px 8px;border-radius:6px;background:var(--surface);border:1px solid var(--border);font-size:11px;color:var(--accent)">🎛️ ${esc(c.rule_receipt)}</div>`
+          ? `<div style="margin-top:5px;padding:4px 8px;border-radius:6px;background:var(--surface);border:1px solid var(--border);font-size:11px;color:var(--primary)">🎛️ ${esc(c.rule_receipt)}</div>`
           : "";
         return `
         <div class="chat-item">
@@ -599,7 +625,7 @@
       const supBox = document.getElementById("suppressed-box");
       if (state.suppressed_topics.length) {
         supBox.innerHTML = state.suppressed_topics.map((t) =>
-          `<span class="badge danger">🔇 L1 自动静默: ${esc(t.source)}:${esc(t.channel_id)} (${esc(t.topic_key).slice(0,18)})</span>`
+          `<span class="badge danger">🔇 L1 自动静默: ${esc(t.source)}:${esc(t.channel_id)} (${esc(String(t.topic_key || "").slice(0, 18))})</span>`
         ).join("");
       } else {
         supBox.innerHTML = "";
@@ -610,7 +636,7 @@
       if (state.deferred_alerts.length) {
         parts.push(...state.deferred_alerts.slice(-12).reverse().map((d) => `
           <div class="row between" style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px">
-            <span><strong>⏳ [u=${d.urgency}] ${esc(d.title)}</strong> — ${esc(d.summary).slice(0,80)}</span>
+            <span><strong>⏳ [u=${d.urgency}] ${esc(d.title)}</strong> — ${esc(String(d.summary || "").slice(0, 80))}</span>
             <span style="font-family:var(--mono);color:var(--muted)">t=${(d.deferred_at_ms/1000).toFixed(1)}s</span>
           </div>
         `));
@@ -620,7 +646,7 @@
         const titles = (latest.items || []).map((x) => `[u=${x.urgency}] ${x.title}`).join(" · ");
         parts.push(`
           <div class="row between" style="background:var(--surface-2);border:1px solid var(--ok);border-radius:8px;padding:7px 10px;font-size:12px">
-            <span><strong>📬 最近已冲刷摘要 (${latest.count} 条)</strong> — ${esc(titles).slice(0,110)}</span>
+            <span><strong>📬 最近已冲刷摘要 (${latest.count} 条)</strong> — ${esc(titles.slice(0, 110))}</span>
             <span style="font-family:var(--mono);color:var(--ok)">t=${(latest.ts_ms/1000).toFixed(1)}s</span>
           </div>
         `);
@@ -663,9 +689,9 @@
               <div class="row" style="gap:6px">
                 ${fbHist}
                 <div class="fb-btns">
-                  <button class="fb-btn" onclick="sendFeedback('${esc(d.episode_id)}','useful')">👍 有用</button>
-                  <button class="fb-btn" onclick="sendFeedback('${esc(d.episode_id)}','snooze')">⏰ 稍后</button>
-                  <button class="fb-btn" onclick="sendFeedback('${esc(d.episode_id)}','suppress')">🔇 降权</button>
+                  <button class="fb-btn" data-fb-ep="${esc(d.episode_id)}" data-fb-kind="useful">👍 有用</button>
+                  <button class="fb-btn" data-fb-ep="${esc(d.episode_id)}" data-fb-kind="snooze">⏰ 稍后</button>
+                  <button class="fb-btn" data-fb-ep="${esc(d.episode_id)}" data-fb-kind="suppress">🔇 降权</button>
                 </div>
               </div>
             </div>
@@ -835,8 +861,17 @@
     ganttCanvas.addEventListener("mouseleave", () => { ganttTip.style.display = "none"; });
     window.addEventListener("resize", drawGantt);
 
+    // Delegated click handlers (zero inline JS string interpolation -> XSS safe)
+    document.addEventListener("click", (ev) => {
+      const rmBtn = ev.target.closest("[data-remove-rule]");
+      if (rmBtn) { removeRule(rmBtn.dataset.removeRule); return; }
+      const fbBtn = ev.target.closest("[data-fb-ep]");
+      if (fbBtn) { sendFeedback(fbBtn.dataset.fbEp, fbBtn.dataset.fbKind); }
+    });
+
     // --- WebSocket Real-Time Stream ---
     function applySnapshot(snap) {
+      if (snap.session_id) rememberSession(snap.session_id);
       state.metrics = snap.metrics || null;
       state.scenarios = snap.scenarios || [];
       state.gantt_spans = snap.gantt_spans || [];
@@ -873,7 +908,8 @@
     function connectWS() {
       const wsBadge = document.getElementById("badge-ws");
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+      const ws = new WebSocket(`${proto}//${location.host}/ws${qs}`);
       ws.onopen = () => {
         wsBadge.className = "badge live";
         wsBadge.innerHTML = `<span class="dot"></span>WS 实时流`;
@@ -915,9 +951,11 @@
           if (state.delivered_digests.length > 50) state.delivered_digests.shift();
           renderDeferredAndSuppressed();
         } else if (t === "chat_reply") {
-          state.chat_messages.push(d);
-          if (state.chat_messages.length > 80) state.chat_messages.shift();
-          renderChat();
+          if (!d.request_id || !state.chat_messages.some((m) => m.request_id === d.request_id)) {
+            state.chat_messages.push(d);
+            if (state.chat_messages.length > 80) state.chat_messages.shift();
+            renderChat();
+          }
         } else if (t === "focus_change") {
           if (state.metrics) state.metrics.focus_state = d.focus_state;
           renderMetrics();
@@ -961,9 +999,11 @@
       };
     }
 
-    // Initial hydration via REST + live WebSocket stream
-    fetch("/api/state").then((r) => r.json()).then(applySnapshot).catch(console.error);
-    connectWS();
+    // Hydrate session token via REST first, then open WebSocket pinned to the exact same session
+    apiFetch("/api/state")
+      .then((r) => r.json())
+      .then((snap) => { applySnapshot(snap); connectWS(); })
+      .catch((err) => { console.error(err); connectWS(); });
   </script>
 </body>
 </html>

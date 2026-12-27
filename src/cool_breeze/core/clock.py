@@ -22,10 +22,15 @@ class Clock(Protocol):
 
 
 class RealClock:
-    """Wall-clock time (epoch milliseconds) backed by `asyncio.sleep`."""
+    """Monotonic epoch-millisecond clock anchored to `time.monotonic_ns()` (NTP-safe)."""
+
+    def __init__(self) -> None:
+        self._origin_epoch_ms = time.time_ns() // 1_000_000
+        self._origin_mono_ns = time.monotonic_ns()
 
     def now_ms(self) -> int:
-        return time.time_ns() // 1_000_000
+        elapsed_ms = (time.monotonic_ns() - self._origin_mono_ns) // 1_000_000
+        return self._origin_epoch_ms + max(0, elapsed_ms)
 
     async def sleep(self, seconds: float) -> None:
         if seconds <= 0:

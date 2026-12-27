@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import math
+import os
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -32,10 +33,17 @@ from cool_breeze.funnel.l1_scorer import (
 
 NeuralTier = Literal["openvino_npu", "onnx_cpu", "lexical_fallback"]
 
-DEFAULT_MODEL_SEARCH_DIRS: tuple[Path, ...] = (
-    Path("models/bge-small-zh-v1.5"),
-    Path("D:/魔搭/models/bge-small-zh-v1.5"),
-)
+
+def _default_model_search_dirs() -> tuple[Path, ...]:
+    dirs: list[Path] = []
+    env_dir = os.environ.get("COOL_BREEZE_MODEL_DIR", "").strip()
+    if env_dir:
+        dirs.append(Path(env_dir))
+    dirs.append(Path("models/bge-small-zh-v1.5"))
+    return tuple(dirs)
+
+
+DEFAULT_MODEL_SEARCH_DIRS: tuple[Path, ...] = (Path("models/bge-small-zh-v1.5"),)
 
 
 class NeuralEmbeddingConfig(BaseModel):
@@ -94,7 +102,7 @@ def _discover_model_artifacts(model_dir: str | Path | None) -> dict[str, Path | 
     if model_dir is not None:
         candidates.append(Path(model_dir))
     else:
-        candidates.extend(DEFAULT_MODEL_SEARCH_DIRS)
+        candidates.extend(_default_model_search_dirs())
 
     chosen_dir: Path | None = None
     for cand in candidates:
@@ -225,9 +233,11 @@ def probe_npu_capabilities(model_dir: str | Path | None = None) -> dict[str, Any
 
 
 def _l2_normalize(vec: list[float]) -> list[float]:
+    if not vec or any(not math.isfinite(v) for v in vec):
+        return []
     norm = math.sqrt(sum(v * v for v in vec))
-    if norm <= 1e-12:
-        return [0.0 for _ in vec]
+    if not math.isfinite(norm) or norm <= 1e-12:
+        return []
     return [v / norm for v in vec]
 
 
@@ -238,6 +248,36 @@ def _pool_token_embeddings(
     pooling: Literal["cls", "mean"] = "cls",
 ) -> list[float]:
     """Pool `(1, seq_len, dim)` or `(seq_len, dim)` or `(1, dim)` tensor output to 1D L2 vector."""
+    # Numpy fast-path: avoids materializing full `(1, 128, 512)` tensors into Python floats.
+    if hasattr(hidden, "ndim") and hasattr(hidden, "shape"):
+        try:
+            arr = hidden
+            if arr.ndim == 3:
+                if pooling == "cls":
+                    return _l2_normalize([float(x) for x in arr[0, 0].tolist()])
+                seq_arr = arr[0]
+                seq_len = int(seq_arr.shape[0])
+                weights = [
+                    float(attention_mask[i]) if i < len(attention_mask) else 1.0
+                    for i in range(seq_len)
+                ]
+                w_sum = sum(w for w in weights if w > 0.0)
+                if w_sum <= 0.0:
+                    return _l2_normalize([float(x) for x in seq_arr[0].tolist()])
+                np = importlib.import_module("numpy")
+                w_vec = np.asarray(weights, dtype=np.float32)[:, None]
+                pooled = (seq_arr.astype(np.float32) * w_vec).sum(axis=0) / float(w_sum)
+                return _l2_normalize([float(x) for x in pooled.tolist()])
+            if arr.ndim == 2:
+                if int(arr.shape[0]) == 1:
+                    return _l2_normalize([float(x) for x in arr[0].tolist()])
+                if pooling == "cls":
+                    return _l2_normalize([float(x) for x in arr[0].tolist()])
+            if arr.ndim == 1:
+                return _l2_normalize([float(x) for x in arr.tolist()])
+        except Exception:
+            pass
+
     rows = hidden.tolist() if hasattr(hidden, "tolist") else hidden
     if not isinstance(rows, list) or not rows:
         return []
@@ -333,17 +373,30 @@ class NeuralEmbeddingBackend:
             return f"neural_onnx_cpu:{self._config.model_name}"
         return f"neural_fallback({self._fallback.name})"
 
-    def _build_default_tokenizer(self, tokenizer_path: Path, max_length: int) -> TokenizerEncodeFn:
+    def _build_default_tokenizer(
+        self,
+        tokenizer_path: Path,
+        max_length: int,
+        *,
+        fixed_length: int | None = None,
+    ) -> TokenizerEncodeFn:
         tok_mod = importlib.import_module("tokenizers")
         tok = tok_mod.Tokenizer.from_file(str(tokenizer_path))
-        tok.enable_truncation(max_length=max_length)
-        tok.enable_padding(length=None)
+        eff_limit = fixed_length if fixed_length is not None else max_length
+        tok.enable_truncation(max_length=eff_limit)
+        tok.enable_padding(length=fixed_length)
 
         def _encode(text: str, limit: int) -> tuple[list[int], list[int], list[int]]:
             enc = tok.encode(text)
-            ids = list(enc.ids[:limit])
-            mask = list(enc.attention_mask[:limit])
-            type_ids = list(enc.type_ids[:limit]) if enc.type_ids else [0] * len(ids)
+            cap = fixed_length if fixed_length is not None else limit
+            ids = list(enc.ids[:cap])
+            mask = list(enc.attention_mask[:cap])
+            type_ids = list(enc.type_ids[:cap]) if enc.type_ids else [0] * len(ids)
+            if fixed_length is not None and len(ids) < fixed_length:
+                pad_n = fixed_length - len(ids)
+                ids.extend([0] * pad_n)
+                mask.extend([0] * pad_n)
+                type_ids.extend([0] * pad_n)
             return ids, mask, type_ids
 
         return _encode
@@ -363,18 +416,41 @@ class NeuralEmbeddingBackend:
             raise RuntimeError(f"Intel NPU device unavailable (found devices: {devices})")
 
         model = core.read_model(str(model_path))
+        # Intel NPU requires static shapes; reshape dynamic axes to [1, max_length].
+        static_seq_len = max_length
+        reshape_map: dict[str, list[int]] = {}
+        needs_reshape = False
+        for inp in model.inputs:
+            pshape = inp.get_partial_shape()
+            if pshape.is_dynamic:
+                needs_reshape = True
+                reshape_map[inp.any_name] = [1, max_length]
+            elif len(pshape) >= 2 and pshape[1].is_static:
+                static_seq_len = int(pshape[1].get_length())
+        if needs_reshape and reshape_map:
+            model.reshape(reshape_map)
+
         # Strict zero-iGPU enforcement: compile ONLY for NPU, never GPU or AUTO.
         compiled = core.compile_model(model, device_name=npu_device)
-        input_names = {inp.any_name for inp in compiled.inputs}
-        encode_fn = self._build_default_tokenizer(tokenizer_path, max_length)
+        input_dtypes = {
+            inp.any_name: (np.int32 if "i32" in str(inp.element_type).lower() else np.int64)
+            for inp in compiled.inputs
+        }
+        encode_fn = self._build_default_tokenizer(
+            tokenizer_path, max_length, fixed_length=static_seq_len
+        )
 
         def _infer(ids: list[int], mask: list[int], type_ids: list[int]) -> Any:
             feed: dict[str, Any] = {
-                "input_ids": np.asarray([ids], dtype=np.int64),
-                "attention_mask": np.asarray([mask], dtype=np.int64),
+                "input_ids": np.asarray([ids], dtype=input_dtypes.get("input_ids", np.int64)),
+                "attention_mask": np.asarray(
+                    [mask], dtype=input_dtypes.get("attention_mask", np.int64)
+                ),
             }
-            if "token_type_ids" in input_names:
-                feed["token_type_ids"] = np.asarray([type_ids], dtype=np.int64)
+            if "token_type_ids" in input_dtypes:
+                feed["token_type_ids"] = np.asarray(
+                    [type_ids], dtype=input_dtypes["token_type_ids"]
+                )
             outputs = compiled(feed)
             return outputs[compiled.output(0)]
 
@@ -525,12 +601,26 @@ class NeuralEmbeddingBackend:
             return cached
 
         t0 = time.perf_counter()
-        ids, mask, type_ids = self._tokenize_fn(cleaned, self._config.max_length)
-        hidden = self._infer_fn(ids, mask, type_ids)
-        vec = _pool_token_embeddings(hidden, mask, pooling=self._config.pooling)
+        try:
+            ids, mask, type_ids = self._tokenize_fn(cleaned, self._config.max_length)
+            hidden = self._infer_fn(ids, mask, type_ids)
+            vec = _pool_token_embeddings(hidden, mask, pooling=self._config.pooling)
+        except Exception as exc:
+            # Degrade gracefully to Tier 3 lexical fallback instead of crashing the event funnel.
+            self._info = self._info.model_copy(
+                update={
+                    "active_tier": "lexical_fallback",
+                    "active_device": "cpu_lexical",
+                    "is_neural_active": False,
+                    "fallback_reason": f"runtime inference fallback: {type(exc).__name__}: {exc}",
+                }
+            )
+            return None
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         self._stats.encode_calls += 1
         self._stats.total_encode_ms += elapsed_ms
+        if not vec:
+            return None
 
         self._cache[cleaned] = vec
         while len(self._cache) > self._config.cache_size:

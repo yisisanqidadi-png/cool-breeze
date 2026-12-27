@@ -47,7 +47,7 @@ class RuleAction(BaseModel):
 
     action: RuleActionType
     rule_kind: RuleKind | None = None
-    target: str = ""
+    target: str = Field(default="", max_length=64)
     source: EventSource | None = None
     ttl_minutes: int | None = Field(default=None, ge=1, le=10080)
     force_mute: bool = False
@@ -291,7 +291,7 @@ class DynamicRuleStore:
         self,
         *,
         rule_id: str | None = None,
-        target: str = "",
+        target: str = Field(default="", max_length=64),
         kind: RuleKind | None = None,
         now_ms: int | None = None,
         record_undo: bool = True,
@@ -554,6 +554,7 @@ class DynamicRuleStore:
         content_low = event.content.lower()
         topic_meta = str(event.metadata.get("topic") or "").strip().lower()
 
+        soft_match: DynamicRule | None = None
         for rule in self._rules.values():
             if rule.kind not in _MUTE_KINDS:
                 continue
@@ -567,17 +568,24 @@ class DynamicRuleStore:
                 continue
 
             target_low = rule.target.lower()
-            if rule.kind == RuleKind.MUTE_SOURCE and event.source.value == target_low:
+            matched = (
+                (rule.kind == RuleKind.MUTE_SOURCE and event.source.value == target_low)
+                or (
+                    rule.kind == RuleKind.MUTE_CHANNEL
+                    and (channel_low == target_low or channel_no_hash == target_low.lstrip("#"))
+                )
+                or (
+                    rule.kind == RuleKind.MUTE_TOPIC
+                    and (target_low in content_low or (topic_meta and target_low in topic_meta))
+                )
+            )
+            if not matched:
+                continue
+            if rule.force_mute:
                 return rule
-            if rule.kind == RuleKind.MUTE_CHANNEL and (
-                channel_low == target_low or channel_no_hash == target_low.lstrip("#")
-            ):
-                return rule
-            if rule.kind == RuleKind.MUTE_TOPIC and (
-                target_low in content_low or (topic_meta and target_low in topic_meta)
-            ):
-                return rule
-        return None
+            if soft_match is None:
+                soft_match = rule
+        return soft_match
 
     def match_episode_mute(
         self,
@@ -598,6 +606,7 @@ class DynamicRuleStore:
         content_low = episode.merged_text.lower()
         topic_meta = str(episode.metadata.get("topic") or "").strip().lower()
 
+        soft_match: DynamicRule | None = None
         for rule in self._rules.values():
             if rule.kind not in _MUTE_KINDS:
                 continue
@@ -609,17 +618,24 @@ class DynamicRuleStore:
                 continue
 
             target_low = rule.target.lower()
-            if rule.kind == RuleKind.MUTE_SOURCE and episode.source.value == target_low:
+            matched = (
+                (rule.kind == RuleKind.MUTE_SOURCE and episode.source.value == target_low)
+                or (
+                    rule.kind == RuleKind.MUTE_CHANNEL
+                    and (channel_low == target_low or channel_no_hash == target_low.lstrip("#"))
+                )
+                or (
+                    rule.kind == RuleKind.MUTE_TOPIC
+                    and (target_low in content_low or (topic_meta and target_low in topic_meta))
+                )
+            )
+            if not matched:
+                continue
+            if rule.force_mute:
                 return rule
-            if rule.kind == RuleKind.MUTE_CHANNEL and (
-                channel_low == target_low or channel_no_hash == target_low.lstrip("#")
-            ):
-                return rule
-            if rule.kind == RuleKind.MUTE_TOPIC and (
-                target_low in content_low or (topic_meta and target_low in topic_meta)
-            ):
-                return rule
-        return None
+            if soft_match is None:
+                soft_match = rule
+        return soft_match
 
 
 _MUTE_KINDS: frozenset[RuleKind] = frozenset(
@@ -766,7 +782,6 @@ def parse_chat_rule_actions(text: str) -> list[RuleAction]:
 
     actions: list[RuleAction] = []
     global_ttl = _extract_ttl_minutes(raw)
-    global_force = _FORCE_MUTE_RE.search(raw) is not None
 
     # 1. Pure list/undo/clear commands (whole-message check first)
     if re.search(
@@ -790,10 +805,29 @@ def parse_chat_rule_actions(text: str) -> list[RuleAction]:
     ) and not re.search(r"屏蔽|静默|静音|关注|提权|设为|切换|取消|恢复|删除", raw):
         return [RuleAction(action=RuleActionType.LIST_RULES, reason="chat_list")]
 
+    # Guard against benign interrogative Q&A ("刚才谁找我了？", "为什么系统忽略了那条告警？",
+    # "刚才群里提到支付网关了吗？", "怎么恢复昨天的构建？") unless an explicit command verb is present.
+    looks_interrogative = (
+        raw.endswith(("?", "？"))
+        or bool(re.search(r"(?:^|[，,；;\s])(?:为什么|为啥|怎么|如何|有没有|是否|是不是|刚才谁|谁找)", raw))
+        or bool(re.search(r"(?:了吗|了没|吗|呢)[？?]?$", raw))
+    )
+    has_explicit_imperative = bool(
+        re.search(
+            r"(?:^/|请帮我|帮我|给我|把|将|以后|接下来|从现在起|务必|只要|重点关注|特别关注|静默|静音|屏蔽|取消屏蔽|取消静默|取消关注|撤销规则|设为\s*vip|加为\s*vip|切到|切换(?:到|为)?|进入(?:深度|专注|开会))",
+            raw,
+            re.IGNORECASE,
+        )
+    )
+    if looks_interrogative and not has_explicit_imperative:
+        return []
+
     clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(raw) if c.strip()]
     for clause in clauses:
         clause_ttl = _extract_ttl_minutes(clause) or global_ttl
-        clause_force = global_force or (_FORCE_MUTE_RE.search(clause) is not None)
+        # Scope `force_mute` strictly per clause so "彻底静音 #ads，另外把 #ops 静默 30 分钟"
+        # never disables the urgency=5 safety rail on `#ops`.
+        clause_force = _FORCE_MUTE_RE.search(clause) is not None
 
         # A. List rules inside a compound sentence
         if re.search(

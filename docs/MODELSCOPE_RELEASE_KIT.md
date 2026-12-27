@@ -19,7 +19,7 @@
 
 ### 1.3 推送代码至你的魔搭创空间（PowerShell 命令模板）
 
-将 `<YOUR_MS_USER>` 和 `<YOUR_STUDIO_NAME>` 替换为你刚建好的创空间地址：
+仓库已绑定你的魔搭创空间 `star1794/Coolbrezze`：
 
 ```powershell
 # 在 d:\魔搭\cool-breeze 目录下执行
@@ -82,9 +82,9 @@ git push origin master
 
 **ModelScope AIHT2027 Track 5.1 参赛开源项目（Apache-2.0）**
 
-- **一键体验**：选择 `S3_fg_bg_preemption` 启动回放，并在后台推理正忙时发送右侧 P0 对话，实时观测单槽位流式抢占甘特切点；
+- **一键体验**：选择 `S3_fg_bg_preemption` 启动回放，并在后台推理正忙时发送**左侧 P0 对话**，实时观测右侧单槽位流式抢占甘特切点；
 - **四模态 + 自然语言改规则**：选择 `S6_multimodal_chat_rules` 或 `multimodal_demo_v1`，在对话中输入“静默 #marketing-bot 30分钟”或“重点关注 支付网关”，观察规则即刻在 L0/L1 零 Token 生效与一键撤销；
-- **核心量化成果**：原版 `BreezeBench-v1 (S1–S5)` **Token -82.4%（≥80% 达标）**、`F1 = 1.00`、`FIR = 0.0%`；`BreezeBench-v2 (S1–S7)` **Token -84.6%** 含诚实 Failure Case Analysis；Intel Arc 130T 真机单槽位 `P0` 排队 **`10,498 ms → 3.0 ms`**。
+- **核心量化成果**：原版 `BreezeBench-v1 (S1–S5)` **Token -82.1%（≥80% 达标）**、`F1 = 1.00`、`FIR = 0.0%`；`BreezeBench-v2 (S1–S7)` **Token -84.3%** 含诚实 Failure Case Analysis；Intel Arc 130T 真机单槽位 `P0` 排队 **`10,498 ms → 3.0 ms`**。
 - **GitHub 源码**：https://github.com/yisisanqidadi-png/cool-breeze
 - **魔搭创空间**：https://modelscope.cn/studios/star1794/Coolbrezze
 ```

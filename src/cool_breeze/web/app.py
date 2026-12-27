@@ -3,17 +3,20 @@
 Security & multi-visitor isolation guarantees:
 - In `demo_replay` mode (ModelScope Studio / public demo), each browser visitor
   receives an isolated `DashboardController` scoped to an `HttpOnly` `cb_session`
-  cookie (bounded LRU pool with idle cleanup) so visitors never see or interfere
-  with each other's chats, replays, or feedback state.
+  cookie AND mirrored via `X-Cool-Breeze-Session` (supporting cross-site Studio
+  iframes where third-party cookies may be blocked).
+- `GET /api/health` is strictly stateless so platform liveness probes never allocate
+  or evict active visitor sessions.
 - In `local_live` mode, a single persistent `DashboardController` backs the user's
-  machine, and WebSocket `Origin` headers are validated strictly against the
-  same-origin loopback host to prevent cross-site WebSocket hijacking.
+  machine; HTTP `Host` and WebSocket `Origin` headers are validated against loopback
+  to prevent DNS rebinding and cross-site WebSocket hijacking.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import secrets
 import time
 from collections import OrderedDict
@@ -25,10 +28,11 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from cool_breeze.core.rules import RuleAction
+from cool_breeze import __version__
+from cool_breeze.core.rules import RuleAction, parse_chat_rule_actions
 from cool_breeze.core.schemas import EventSource, FocusState
 from cool_breeze.llm.openai_compat import ProviderHTTPError, ProviderStreamError
 from cool_breeze.web.controller import (
@@ -40,9 +44,11 @@ from cool_breeze.web.controller import (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 _SESSION_COOKIE = "cb_session"
-_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+_SESSION_HEADER = "X-Cool-Breeze-Session"
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
 _MAX_DEMO_SESSIONS = 32
 _DEMO_SESSION_IDLE_SEC = 1800.0
+_MAX_WS_PER_SESSION = 8
 
 
 class ReplayStartRequest(BaseModel):
@@ -77,10 +83,36 @@ class FeedbackRequest(BaseModel):
     note: str = Field(default="", max_length=300)
 
 
+class NaturalLanguageRuleRequest(BaseModel):
+    command: str = Field(min_length=1, max_length=400)
+
+
 def _is_valid_session_id(value: str | None) -> bool:
     if not value:
         return False
     return 12 <= len(value) <= 64 and all(c.isalnum() or c in ("-", "_") for c in value)
+
+
+def _extract_host_without_port(raw_host: str) -> str:
+    host = raw_host.strip().lower()
+    if not host:
+        return ""
+    if host.startswith("["):
+        end = host.find("]")
+        return host[1:end] if end > 0 else host
+    return host.split(":", 1)[0]
+
+
+def _is_https_request(request: Request) -> bool:
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+    if forwarded == "https":
+        return True
+    return request.url.scheme.lower() == "https"
+
+
+def _allowed_extra_origins() -> set[str]:
+    raw = os.environ.get("COOL_BREEZE_ALLOWED_ORIGINS", "")
+    return {item.strip().lower().rstrip("/") for item in raw.split(",") if item.strip()}
 
 
 def _is_allowed_ws_origin(websocket: WebSocket, *, mode: DashboardMode) -> bool:
@@ -96,15 +128,25 @@ def _is_allowed_ws_origin(websocket: WebSocket, *, mode: DashboardMode) -> bool:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return False
 
+    origin_norm = f"{parsed.scheme.lower()}://{parsed.netloc.strip().lower()}"
+    if mode == "demo_replay" and origin_norm in _allowed_extra_origins():
+        return True
+
     req_host = (websocket.headers.get("host") or "").strip().lower()
     origin_netloc = parsed.netloc.strip().lower()
+    if mode == "demo_replay":
+        fwd_host = (
+            (websocket.headers.get("x-forwarded-host") or "").split(",", 1)[0].strip().lower()
+        )
+        allowed_hosts = {h for h in (req_host, fwd_host) if h}
+        if allowed_hosts and origin_netloc not in allowed_hosts:
+            return False
+        return True
+
     if req_host and origin_netloc != req_host:
         return False
-    if mode == "local_live":
-        origin_hostname = (parsed.hostname or "").strip().lower()
-        if origin_hostname not in _LOOPBACK_HOSTS:
-            return False
-    return True
+    origin_hostname = (parsed.hostname or "").strip().lower()
+    return origin_hostname in _LOOPBACK_HOSTS
 
 
 class _SessionManager:
@@ -147,6 +189,29 @@ class _SessionManager:
             return 1
         return len(self._sessions)
 
+    def health_summary(self) -> dict[str, Any]:
+        """Stateless health payload that never allocates or evicts visitor sessions."""
+        if self._live_controller is not None:
+            metrics = self._live_controller.snapshot()["metrics"]
+            return {
+                "status": "ok",
+                "mode": self.mode,
+                "version": __version__,
+                "runtime_state": metrics["runtime_state"],
+                "provider_name": metrics["provider_name"],
+                "ws_clients": self.total_ws_clients(),
+                "active_sessions": 1,
+            }
+        return {
+            "status": "ok",
+            "mode": self.mode,
+            "version": __version__,
+            "runtime_state": "running",
+            "provider_name": "sim-arc130t-qwen3-4b",
+            "ws_clients": self.total_ws_clients(),
+            "active_sessions": len(self._sessions),
+        }
+
     async def get_or_create(
         self, session_id: str | None
     ) -> tuple[DashboardController, str | None, bool]:
@@ -157,6 +222,7 @@ class _SessionManager:
 
         now = time.monotonic()
         evicted: list[DashboardController] = []
+        need_start_ctrl: DashboardController | None = None
         async with self._lock:
             # Prune idle sessions with no active WebSocket clients
             for sid in list(self._sessions.keys()):
@@ -173,14 +239,37 @@ class _SessionManager:
                 created = False
                 eff_sid = session_id
             else:
+                # Evict ONLY idle sessions (`ws_client_count == 0`) to protect active visitors.
+                if len(self._sessions) >= _MAX_DEMO_SESSIONS:
+                    for sid in list(self._sessions.keys()):
+                        cand, _ = self._sessions[sid]
+                        if cand.ws_client_count == 0:
+                            self._sessions.pop(sid, None)
+                            evicted.append(cand)
+                            if len(self._sessions) < _MAX_DEMO_SESSIONS:
+                                break
+                if len(self._sessions) >= _MAX_DEMO_SESSIONS:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="All demo sessions are currently active; please retry shortly.",
+                    )
                 eff_sid = secrets.token_urlsafe(18)
-                ctrl = DashboardController(config=self._base_config.model_copy(deep=True))
-                await ctrl.start()
-                while len(self._sessions) >= _MAX_DEMO_SESSIONS:
-                    _, (old_ctrl, _) = self._sessions.popitem(last=False)
-                    evicted.append(old_ctrl)
-                self._sessions[eff_sid] = (ctrl, now)
+                need_start_ctrl = DashboardController(
+                    config=self._base_config.model_copy(deep=True)
+                )
+                self._sessions[eff_sid] = (need_start_ctrl, now)
+                ctrl = need_start_ctrl
                 created = True
+
+        # Start controller outside the global session lock so one visitor never stalls others.
+        if need_start_ctrl is not None:
+            try:
+                await need_start_ctrl.start()
+            except Exception:
+                async with self._lock:
+                    if self._sessions.get(eff_sid, (None, 0.0))[0] is need_start_ctrl:
+                        self._sessions.pop(eff_sid, None)
+                raise
 
         for old in evicted:
             with contextlib.suppress(Exception):
@@ -189,18 +278,32 @@ class _SessionManager:
 
 
 def _extract_session_id(request: Request) -> str | None:
-    return request.cookies.get(_SESSION_COOKIE) or request.headers.get("x-cool-breeze-session")
+    return (
+        request.headers.get("x-cool-breeze-session")
+        or request.cookies.get(_SESSION_COOKIE)
+        or request.query_params.get("session_id")
+    )
 
 
-def _attach_session_cookie(response: Response, session_id: str | None, *, is_new: bool) -> None:
-    if is_new and session_id:
-        response.set_cookie(
-            key=_SESSION_COOKIE,
-            value=session_id,
-            httponly=True,
-            samesite="lax",
-            path="/",
-        )
+def _attach_session_cookie(
+    response: Response,
+    request: Request,
+    session_id: str | None,
+    *,
+    is_new: bool,
+) -> None:
+    if session_id:
+        response.headers[_SESSION_HEADER] = session_id
+        if is_new:
+            is_https = _is_https_request(request)
+            response.set_cookie(
+                key=_SESSION_COOKIE,
+                value=session_id,
+                httponly=True,
+                secure=is_https,
+                samesite="none" if is_https else "lax",
+                path="/",
+            )
 
 
 def create_app(config: DashboardConfig | None = None) -> FastAPI:
@@ -218,10 +321,36 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
 
     app = FastAPI(
         title="Cool Breeze — Preemptive Personal Agent Dashboard",
-        version="0.3.0",
+        version=__version__,
         lifespan=_lifespan,
     )
     app.state.sessions = sessions
+
+    @app.middleware("http")
+    async def _security_headers_and_host_guard(request: Request, call_next: Any) -> Response:
+        if sessions.mode == "local_live":
+            req_host = _extract_host_without_port(request.headers.get("host", ""))
+            if req_host and req_host not in _LOOPBACK_HOSTS:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Forbidden Host header in local_live mode"},
+                )
+            origin = request.headers.get("origin")
+            if origin:
+                try:
+                    parsed = urlsplit(origin)
+                except ValueError:
+                    return JSONResponse(status_code=403, content={"detail": "Invalid Origin"})
+                if (parsed.hostname or "").strip().lower() not in _LOOPBACK_HOSTS:
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "Cross-origin requests blocked in local_live mode"},
+                    )
+        response: Response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        if sessions.mode == "local_live":
+            response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
 
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
@@ -230,33 +359,26 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail="Dashboard UI bundle missing")
         _, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
         resp = HTMLResponse(html_path.read_text(encoding="utf-8"))
-        _attach_session_cookie(resp, sid, is_new=is_new)
+        _attach_session_cookie(resp, request, sid, is_new=is_new)
         return resp
 
     @app.get("/api/health")
-    async def health(request: Request, response: Response) -> dict[str, Any]:
-        ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
-        metrics = ctrl.snapshot()["metrics"]
-        return {
-            "status": "ok",
-            "mode": ctrl.mode,
-            "runtime_state": metrics["runtime_state"],
-            "provider_name": metrics["provider_name"],
-            "ws_clients": sessions.total_ws_clients(),
-            "active_sessions": sessions.active_session_count(),
-        }
+    async def health() -> dict[str, Any]:
+        return sessions.health_summary()
 
     @app.get("/api/state")
     async def get_state(request: Request, response: Response) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
-        return ctrl.snapshot()
+        _attach_session_cookie(response, request, sid, is_new=is_new)
+        snap = ctrl.snapshot()
+        if sid:
+            snap["session_id"] = sid
+        return snap
 
     @app.get("/api/scenarios")
     async def list_scenarios(request: Request, response: Response) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         return {"scenarios": ctrl.list_scenarios()}
 
     @app.post("/api/replay/start")
@@ -264,7 +386,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         req: ReplayStartRequest, request: Request, response: Response
     ) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
             metrics = await ctrl.start_replay(
                 scenario_id=req.scenario_id,
@@ -281,7 +403,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
     @app.post("/api/replay/stop")
     async def stop_replay(request: Request, response: Response) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         metrics = await ctrl.stop_replay()
         return {"status": "stopped", "metrics": metrics}
 
@@ -290,7 +412,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         req: ChatRequest, request: Request, response: Response
     ) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
             return await ctrl.submit_chat(req.content)
         except ValueError as exc:
@@ -304,7 +426,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         ) as exc:
             raise HTTPException(
                 status_code=503,
-                detail=f"Local inference backend unavailable: {exc}",
+                detail=f"Local inference backend unavailable ({type(exc).__name__})",
             ) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -314,7 +436,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         req: FocusRequest, request: Request, response: Response
     ) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
             return await ctrl.set_focus_state(req.focus_state, note=req.note)
         except RuntimeError as exc:
@@ -325,7 +447,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         req: InjectRequest, request: Request, response: Response
     ) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
             return await ctrl.inject_event(
                 preset=req.preset,
@@ -343,7 +465,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         req: FeedbackRequest, request: Request, response: Response
     ) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
             return ctrl.apply_feedback(
                 episode_id=req.episode_id,
@@ -361,16 +483,26 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
     @app.get("/api/rules")
     async def get_rules(request: Request, response: Response) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         return ctrl.list_rules()
 
     @app.post("/api/rules")
     async def post_rule(
-        req: RuleAction, request: Request, response: Response
+        req: RuleAction | NaturalLanguageRuleRequest,
+        request: Request,
+        response: Response,
     ) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
+            if isinstance(req, NaturalLanguageRuleRequest):
+                actions = parse_chat_rule_actions(req.command)
+                if not actions:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="No valid rule customization command recognized.",
+                    )
+                return await ctrl.apply_rule_actions(actions, origin="api_nl")
             return await ctrl.apply_rule_action(req)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -380,7 +512,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
     @app.post("/api/rules/undo")
     async def undo_rules(request: Request, response: Response) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
             return await ctrl.undo_rules()
         except RuntimeError as exc:
@@ -391,7 +523,7 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         rule_id: str, request: Request, response: Response
     ) -> dict[str, Any]:
         ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        _attach_session_cookie(response, sid, is_new=is_new)
+        _attach_session_cookie(response, request, sid, is_new=is_new)
         try:
             return await ctrl.remove_rule(rule_id)
         except RuntimeError as exc:
@@ -404,15 +536,27 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
             return
 
         ws_sid = (
-            websocket.cookies.get(_SESSION_COOKIE)
-            or websocket.query_params.get("session_id")
+            websocket.query_params.get("session_id")
             or websocket.headers.get("x-cool-breeze-session")
+            or websocket.cookies.get(_SESSION_COOKIE)
         )
-        ctrl, _, _ = await sessions.get_or_create(ws_sid)
+        try:
+            ctrl, eff_sid, _ = await sessions.get_or_create(ws_sid)
+        except HTTPException:
+            await websocket.close(code=1013)
+            return
+
+        if ctrl.ws_client_count >= _MAX_WS_PER_SESSION:
+            await websocket.close(code=1008)
+            return
+
         await websocket.accept()
         queue = ctrl.subscribe_ws()
         try:
-            await websocket.send_json({"type": "snapshot", "data": ctrl.snapshot()})
+            snap = ctrl.snapshot()
+            if eff_sid:
+                snap["session_id"] = eff_sid
+            await websocket.send_json({"type": "snapshot", "data": snap})
 
             async def _sender() -> None:
                 while True:

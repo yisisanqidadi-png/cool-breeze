@@ -207,7 +207,7 @@ _CASUAL_CHAT_CUE_RE = re.compile(
 
 
 def _clamp01(value: float) -> float:
-    if value <= 0.0:
+    if not math.isfinite(value) or value <= 0.0:
         return 0.0
     if value >= 1.0:
         return 1.0
@@ -632,13 +632,19 @@ class L1Scorer:
     def _filter_suppressed_constituents(
         self,
         episode: EventEpisode,
-    ) -> tuple[EventEpisode, EventEpisode, str, PreferenceSignal] | None:
-        """Exclude auto-suppressed constituents while keeping per-event topic metadata intact."""
+    ) -> tuple[str, tuple[EventEpisode, EventEpisode, str, PreferenceSignal] | None]:
+        """Exclude auto-suppressed constituents while keeping per-event topic & sender metadata.
+
+        Returns:
+          - `("all_suppressed", None)` when every constituent is auto-suppressed (must drop!).
+          - `("filtered", (filtered_ep, primary_ep, primary_topic, primary_sig))` when partial.
+          - `("unchanged", None)` when no constituent was suppressed or single-event episode.
+        """
         if self._preference_engine is None:
-            return None
+            return "unchanged", None
         constituents = self._extract_constituent_episodes(episode)
         if len(constituents) <= 1:
-            return None
+            return "unchanged", None
 
         kept: list[tuple[EventEpisode, str, PreferenceSignal]] = []
         dropped_any = False
@@ -655,14 +661,24 @@ class L1Scorer:
                 kept.append((item, item_topic, item_sig))
 
         if not kept:
-            return None
+            return "all_suppressed", None
         if not dropped_any:
-            return None
+            return "unchanged", None
 
-        primary_ep, primary_topic, primary_sig = kept[-1]
+        # Choose the highest-urgency kept constituent as primary (breaking ties by recency)
+        # so a trailing casual line cannot poison source_prior/topic_key of an earlier actionable item.
+        primary_ep, primary_topic, primary_sig = max(
+            kept,
+            key=lambda tup: (
+                self._score_single_line_urgency(_extract_semantic_text(tup[0].merged_text))[0],
+                tup[0].window_end_ms,
+            ),
+        )
         kept_ids: list[str] = []
         kept_meta: dict[str, Any] = {}
         kept_entries: list[dict[str, Any]] = []
+        kept_senders: list[str] = []
+        seen_senders: set[str] = set()
         any_private = False
         for item, _, _ in kept:
             kept_ids.extend(item.event_ids)
@@ -673,6 +689,9 @@ class L1Scorer:
                     kept_meta[k] = v
             senders = item.metadata.get("senders")
             sender_val = senders[0] if isinstance(senders, list) and senders else ""
+            if sender_val and sender_val not in seen_senders:
+                seen_senders.add(sender_val)
+                kept_senders.append(sender_val)
             kept_entries.append(
                 {
                     "event_id": item.event_ids[0],
@@ -682,6 +701,8 @@ class L1Scorer:
                     "metadata": {k: v for k, v in item.metadata.items() if k != "senders"},
                 }
             )
+        if kept_senders:
+            kept_meta["senders"] = kept_senders
         if any_private:
             kept_meta["privacy_sensitive"] = True
         for passthrough_key in (
@@ -708,7 +729,7 @@ class L1Scorer:
                 "metadata": kept_meta,
             }
         )
-        return filtered_ep, primary_ep, primary_topic, primary_sig
+        return "filtered", (filtered_ep, primary_ep, primary_topic, primary_sig)
 
     def _retrieve_hits(
         self,
@@ -813,6 +834,9 @@ class L1Scorer:
 
         if update_novelty:
             if history is None:
+                if len(self._novelty_windows) >= 256:
+                    oldest_key = next(iter(self._novelty_windows))
+                    self._novelty_windows.pop(oldest_key, None)
                 history = deque(maxlen=self._config.novelty_window_size)
                 self._novelty_windows[channel_key] = history
             history.append(clean_text)
@@ -937,16 +961,8 @@ class L1Scorer:
                 topic_key,
             )
             if self._config.enabled and not episode.fast_tracked:
-                filtered = self._filter_suppressed_constituents(episode)
-                if filtered is not None:
-                    active_episode, rescued_primary, rescued_topic, rescued_sig = filtered
-                    if signal.auto_suppressed or trigger_ep is None:
-                        primary_ep, topic_key, signal = (
-                            rescued_primary,
-                            rescued_topic,
-                            rescued_sig,
-                        )
-                elif signal.auto_suppressed:
+                status, filtered = self._filter_suppressed_constituents(episode)
+                if status == "all_suppressed" or (status == "unchanged" and signal.auto_suppressed):
                     updated_ep = episode.model_copy(
                         update={"l1_score": 0.0, "priority": Priority.P3_DIGEST}
                     )
@@ -970,31 +986,14 @@ class L1Scorer:
                         topic_key=topic_key,
                         scoring_ms=scoring_ms,
                     )
-
-            if self._config.enabled and signal.auto_suppressed and not episode.fast_tracked:
-                updated_ep = episode.model_copy(
-                    update={"l1_score": 0.0, "priority": Priority.P3_DIGEST}
-                )
-                self._stats.dropped_suppressed += 1
-                scoring_ms = (time.perf_counter() - t0) * 1000.0
-                self._stats.total_scoring_ms += scoring_ms
-                return L1Evaluation(
-                    episode=updated_ep,
-                    should_escalate=False,
-                    dropped_reason="auto_suppressed",
-                    promoted=False,
-                    score=0.0,
-                    components={
-                        "urgency_sim": 0.0,
-                        "memory_overlap": 0.0,
-                        "novelty": 0.0,
-                        "source_prior": 0.0,
-                        "preference_bias": round(signal.weight_bias, 6),
-                    },
-                    related_hits=[],
-                    topic_key=topic_key,
-                    scoring_ms=scoring_ms,
-                )
+                if status == "filtered" and filtered is not None:
+                    active_episode, rescued_primary, rescued_topic, rescued_sig = filtered
+                    if signal.auto_suppressed or trigger_ep is None:
+                        primary_ep, topic_key, signal = (
+                            rescued_primary,
+                            rescued_topic,
+                            rescued_sig,
+                        )
 
         related_hits = self._retrieve_hits(primary_ep, now_ms=now_ms)
         if primary_ep is not active_episode and len(related_hits) < 5:
@@ -1034,7 +1033,12 @@ class L1Scorer:
 
         # 2b. Apply dynamic user customization rules (safety rail: critical urgency penetrates soft mutes).
         if self._rule_store is not None and self._config.enabled:
-            is_critical_ep = episode.fast_tracked or components.get("urgency_sim", 0.0) >= 0.75
+            is_critical_ep = (
+                episode.fast_tracked
+                or is_early_l1_flush
+                or computed_score >= self._config.promote_threshold
+                or components.get("urgency_sim", 0.0) >= 0.75
+            )
             mute_rule = self._rule_store.match_episode_mute(
                 active_episode,
                 is_critical_urgent=is_critical_ep,

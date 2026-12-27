@@ -283,26 +283,34 @@ class SystemTelemetryAdapter(BasePollingAdapter):
         else:
             self._cpu_high_streak = 0
 
-        cpu_level = "ok"
+        cpu_breach = "ok"
         if self._cpu_high_streak >= cfg.sustained_polls_for_cpu:
-            cpu_level = "crit" if snap.cpu_percent >= cfg.cpu_crit_percent else "warn"
-        elif self._metric_state["cpu"] != "ok" and snap.cpu_percent > (
+            cpu_breach = "crit" if snap.cpu_percent >= cfg.cpu_crit_percent else "warn"
+        cpu_level = cpu_breach
+        if cpu_level == "ok" and self._metric_state["cpu"] != "ok" and snap.cpu_percent > (
             cfg.cpu_warn_percent - cfg.hysteresis_margin
         ):
-            cpu_level = self._metric_state["cpu"]
-        events.extend(self._transition_metric("cpu", cpu_level, snap, ts))
+            # Hold warn state only to prevent flapping recovery events (never re-alert below warn).
+            cpu_level = "warn"
+        events.extend(
+            self._transition_metric("cpu", cpu_level, snap, ts, active_breach=(cpu_breach != "ok"))
+        )
 
         # 2. RAM utilization
-        ram_level = "ok"
+        ram_breach = "ok"
         if snap.ram_percent >= cfg.ram_crit_percent:
-            ram_level = "crit"
+            ram_breach = "crit"
         elif snap.ram_percent >= cfg.ram_warn_percent:
-            ram_level = "warn"
-        elif self._metric_state["ram"] != "ok" and snap.ram_percent > (
+            ram_breach = "warn"
+        ram_level = ram_breach
+        if ram_level == "ok" and self._metric_state["ram"] != "ok" and snap.ram_percent > (
             cfg.ram_warn_percent - cfg.hysteresis_margin
         ):
-            ram_level = self._metric_state["ram"]
-        events.extend(self._transition_metric("ram", ram_level, snap, ts))
+            # Downgrade from crit -> warn in hysteresis band; suppress recovery flap without re-alerting.
+            ram_level = "warn"
+        events.extend(
+            self._transition_metric("ram", ram_level, snap, ts, active_breach=(ram_breach != "ok"))
+        )
 
         # 3. Battery (only alert when unplugged and battery sensor is present)
         batt_level = "ok"
@@ -311,7 +319,11 @@ class SystemTelemetryAdapter(BasePollingAdapter):
                 batt_level = "crit"
             elif snap.battery_percent <= cfg.battery_warn_percent:
                 batt_level = "warn"
-        events.extend(self._transition_metric("battery", batt_level, snap, ts))
+        events.extend(
+            self._transition_metric(
+                "battery", batt_level, snap, ts, active_breach=(batt_level != "ok")
+            )
+        )
 
         if not events:
             self._telemetry_stats.samples_dropped_deadband += 1
@@ -323,6 +335,8 @@ class SystemTelemetryAdapter(BasePollingAdapter):
         new_level: str,
         snap: TelemetrySnapshot,
         ts: int,
+        *,
+        active_breach: bool = True,
     ) -> list[RawEvent]:
         prev = self._metric_state[metric]
         severity = {"ok": 0, "warn": 1, "crit": 2}
@@ -346,8 +360,12 @@ class SystemTelemetryAdapter(BasePollingAdapter):
         if snap.process_count is not None:
             base_meta["process_count"] = snap.process_count
 
-        # Escalation or refreshed alert after cooldown
-        if severity[new_level] > 0 and (severity[new_level] > severity[prev] or cooldown_ok):
+        # Only emit/refresh alerts when the current sample actively breaches warn/crit thresholds.
+        if (
+            active_breach
+            and severity[new_level] > 0
+            and (severity[new_level] > severity[prev] or cooldown_ok)
+        ):
             self._metric_state[metric] = new_level
             self._last_alert_ms[metric] = ts
             self._telemetry_stats.alerts_emitted += 1

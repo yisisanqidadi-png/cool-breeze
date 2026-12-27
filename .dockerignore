@@ -1,0 +1,16 @@
+# Exclude local state, captures, caches, virtualenvs, and secrets from Docker build context
+.git/
+.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+data/
+models/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+*.log

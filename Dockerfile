@@ -9,6 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN useradd --create-home --shell /bin/sh appuser
+
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
@@ -16,6 +18,9 @@ COPY pyproject.toml README.md LICENSE app.py ./
 COPY configs ./configs
 COPY datasets ./datasets
 COPY src ./src
+
+RUN chown -R appuser:appuser /app
+USER appuser
 
 EXPOSE 7860
 

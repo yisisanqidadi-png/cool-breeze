@@ -557,10 +557,10 @@ def test_step1_local_live_dynamic_rules_persist_across_restart(tmp_path: Path) -
         mode="local_live",
         repo_root=REPO_ROOT,
         local_base_url="http://127.0.0.1:19999/v1",
-        memory_db_path=db_path,
-        enable_win_focus=False,
+        local_memory_db=db_path,
+        enable_focus_adapter=False,
         watch_paths=[],
-        record_captures=False,
+        enable_trace_recorder=False,
     )
     with TestClient(create_app(cfg1)) as client1:
         r = client1.post(

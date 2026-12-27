@@ -26,11 +26,19 @@ _JWT_RE = re.compile(
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])"
 )
 _NAMED_SECRET_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})(?![A-Za-z0-9_-])"
+    r"(?<![A-Za-z0-9_-])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])"
+)
+_PEM_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
 )
 _KV_SECRET_RE = re.compile(
-    r"""(?i)(?<![A-Za-z0-9_])(["']?)(api[_-]?key|secret|token|password|passwd|pwd|access[_-]?token|authorization|cookie)\1(\s*[:=]\s*)(["']?)(?:bearer\s+)?([^\s,;}"'\]]{4,})\4"""
+    r"""(?i)(?<![A-Za-z0-9_])(["']?)([A-Za-z0-9_-]*(?:api[_-]?key|secret|token|password|passwd|pwd|authorization|cookie))\1(\s*[:=]\s*)(["']?)(?:bearer\s+)?([^\s,;}"'\]]{4,})\4"""
 )
+_CREDENTIALED_URI_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:redis|rediss|postgres|postgresql|mysql|mongodb|mongodb\+srv|amqp|amqps|ftp|ftps|sftp)://[^\s<>\"'\u4e00-\u9fff]*@[^\s<>\"'\u4e00-\u9fff]+",
+    re.IGNORECASE,
+)
+_CN_ID_RE = re.compile(r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)")
 _BEARER_RE = re.compile(r"(?i)(?<![A-Za-z0-9_])Bearer\s+[A-Za-z0-9._~+/=-]{10,}")
 _EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![A-Za-z0-9._%+-])"
@@ -213,9 +221,11 @@ class TraceAnonymizer:
                 if mark_sensitive:
                     sensitive = True
 
+        _replace_fixed(_PEM_KEY_RE, "[PRIVATE_KEY_REDACTED]", mark_sensitive=True)
         _replace_fixed(_JWT_RE, "[JWT_REDACTED]", mark_sensitive=True)
         _replace_fixed(_NAMED_SECRET_RE, "[SECRET_REDACTED]", mark_sensitive=True)
         _replace_fixed(_BEARER_RE, "Bearer [TOKEN_REDACTED]", mark_sensitive=True)
+        _replace_fixed(_CREDENTIALED_URI_RE, "[URI_CREDENTIAL_REDACTED]", mark_sensitive=True)
 
         def _kv_repl(match: re.Match[str]) -> str:
             nonlocal count, sensitive
@@ -254,6 +264,7 @@ class TraceAnonymizer:
             return f"{self.pseudonym('user', addr, length=6)}@redacted.local"
 
         out = _EMAIL_RE.sub(_email_repl, out)
+        _replace_fixed(_CN_ID_RE, "[CN_ID_REDACTED]", mark_sensitive=True)
         _replace_fixed(_CN_PHONE_RE, "[PHONE]", mark_sensitive=True)
         _replace_fixed(_INTL_PHONE_RE, "[PHONE]", mark_sensitive=True)
 
@@ -428,6 +439,12 @@ class TraceAnonymizer:
 
         if was_private or (self._config.tag_redacted_as_privacy_sensitive and found_sensitive):
             clean_meta["privacy_sensitive"] = True
+            raw_app = clean_meta.get("app_process")
+            if isinstance(raw_app, str) and raw_app.strip():
+                clean_meta["app_process"] = self.pseudonym("app", raw_app, length=6)
+                if raw_app in clean_content:
+                    clean_content = clean_content.replace(raw_app, clean_meta["app_process"])
+                total_redactions += 1
             self._stats.sensitive_tagged += 1
 
         if total_redactions > 0:

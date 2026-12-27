@@ -195,7 +195,16 @@ class TraceRecorder:
                 break
 
             existed_bytes = self._current_path.stat().st_size if self._current_path.exists() else 0
+            needs_leading_nl = False
+            if existed_bytes > 0:
+                with contextlib.suppress(OSError), self._current_path.open("rb") as rfh:
+                    rfh.seek(-1, 2)
+                    needs_leading_nl = rfh.read(1) != b"\n"
             self._fh = self._current_path.open("a", encoding="utf-8", newline="\n")
+            if needs_leading_nl:
+                self._fh.write("\n")
+                self._fh.flush()
+                existed_bytes += 1
             self._current_bytes = existed_bytes
             rel_name = self._current_path.name
             if rel_name not in self._stats.files_created:
@@ -215,17 +224,22 @@ class TraceRecorder:
     def record_event_sync(self, event: RawEvent) -> RawEvent:
         """Anonymize, enforce timestamp monotonicity, and persist a single `RawEvent`."""
         clean = self._anonymizer.anonymize_event(event)
-        # Ensure active part is opened first so resuming an existing part updates `_last_written_ts_ms`.
-        preliminary_bytes = len((clean.model_dump_json() + "\n").encode("utf-8"))
-        fh = self._ensure_file_open(clean.timestamp_ms, preliminary_bytes)
-
-        if clean.timestamp_ms < self._last_written_ts_ms:
+        # If a file is already open, clamp backward jitter BEFORE checking date-tag rotation
+        # so an out-of-order post-midnight event never re-opens yesterday's trace file.
+        if self._fh is not None and clean.timestamp_ms < self._last_written_ts_ms:
             clean = clean.model_copy(update={"timestamp_ms": self._last_written_ts_ms})
-        else:
-            self._last_written_ts_ms = clean.timestamp_ms
 
         line = clean.model_dump_json() + "\n"
         line_bytes = len(line.encode("utf-8"))
+        fh = self._ensure_file_open(clean.timestamp_ms, line_bytes)
+
+        if clean.timestamp_ms < self._last_written_ts_ms:
+            clean = clean.model_copy(update={"timestamp_ms": self._last_written_ts_ms})
+            line = clean.model_dump_json() + "\n"
+            line_bytes = len(line.encode("utf-8"))
+        else:
+            self._last_written_ts_ms = clean.timestamp_ms
+
         if self._current_bytes > 0 and (self._current_bytes + line_bytes) > self._config.max_file_bytes:
             fh = self._ensure_file_open(clean.timestamp_ms, line_bytes)
         fh.write(line)
@@ -295,6 +309,7 @@ class TraceRecorder:
         total_events = 0
         total_bytes = 0
         privacy_count = 0
+        total_redactions = 0
         skipped_corrupt = 0
         by_source: Counter[str] = Counter()
         first_ts: int | None = None
@@ -312,17 +327,13 @@ class TraceRecorder:
                 by_source[ev.source.value] += 1
                 if bool(ev.metadata.get("privacy_sensitive", False)):
                     privacy_count += 1
+                rc = ev.metadata.get("redaction_count")
+                if isinstance(rc, int) and rc > 0:
+                    total_redactions += rc
                 if first_ts is None or ev.timestamp_ms < first_ts:
                     first_ts = ev.timestamp_ms
                 if last_ts is None or ev.timestamp_ms > last_ts:
                     last_ts = ev.timestamp_ms
-
-        prior_redactions = 0
-        if summary_path.exists():
-            with contextlib.suppress(OSError, ValueError, json.JSONDecodeError):
-                prev = json.loads(summary_path.read_text(encoding="utf-8"))
-                if isinstance(prev, dict) and isinstance(prev.get("redactions_applied"), int):
-                    prior_redactions = max(0, prev["redactions_applied"])
 
         duration_ms = (
             max(0, last_ts - first_ts)
@@ -334,7 +345,7 @@ class TraceRecorder:
             "events_recorded": total_events,
             "bytes_written": total_bytes,
             "privacy_sensitive_events": privacy_count,
-            "redactions_applied": prior_redactions + self._stats.redactions_applied,
+            "redactions_applied": max(total_redactions, self._stats.redactions_applied),
             "skipped_corrupt_lines": skipped_corrupt,
             "files_created": rel_files,
             "by_source": dict(by_source),
@@ -361,11 +372,18 @@ class TraceRecorder:
         self._close_current_file()
         summary_path: Path | None = None
         if self._config.write_summary_on_stop and self._current_path is not None:
-            summary_path = self._current_path.with_suffix(".summary.json")
-            summary_payload = self._build_full_series_summary(summary_path)
-            summary_path.write_text(
+            date_tag = self._current_date_tag or "session"
+            summary_path = (
+                self._config.output_dir
+                / f"{self._config.file_prefix}_{date_tag}.summary.json"
+            )
+            summary_payload = await asyncio.to_thread(
+                self._build_full_series_summary, summary_path
+            )
+            await asyncio.to_thread(
+                summary_path.write_text,
                 json.dumps(summary_payload, indent=2, ensure_ascii=False) + "\n",
-                encoding="utf-8",
+                "utf-8",
             )
         return summary_path
 

@@ -394,6 +394,7 @@ class CoolBreezeRuntime:
         self._on_focus_change = on_focus_change
         self._lifecycle_lock = asyncio.Lock()
         self._state = RuntimeLifecycleState.IDLE
+        self._drain_task: asyncio.Task[None] | None = None
         self._funnel_task: asyncio.Task[None] | None = None
         self._deferred_timer_task: asyncio.Task[None] | None = None
         self._deferred_wakeup = asyncio.Event()
@@ -686,7 +687,11 @@ class CoolBreezeRuntime:
         )
 
         if self._sprint1_enabled and self.l1_scorer is not None and self.l2_decider is not None:
-            l1_eval = self.l1_scorer.score(episode, now_ms=self.clock.now_ms())
+            try:
+                l1_eval = self.l1_scorer.score(episode, now_ms=self.clock.now_ms())
+            except Exception as exc:
+                self.errors.append(exc)
+                return
             self.l1_evaluations.append(l1_eval)
             if self._on_l1_eval is not None:
                 try:
@@ -751,10 +756,23 @@ class CoolBreezeRuntime:
     async def drain_and_stop(self) -> None:
         """Close EventBus, wait for L0 flush and all in-flight jobs, and always stop pool & DB."""
         async with self._lifecycle_lock:
-            if self._state in (RuntimeLifecycleState.IDLE, RuntimeLifecycleState.STOPPED):
+            if self._state == RuntimeLifecycleState.STOPPED:
                 return
-            self._state = RuntimeLifecycleState.DRAINING
+            if self._state == RuntimeLifecycleState.IDLE:
+                if self.memory_store is not None:
+                    self.memory_store.close()
+                self._state = RuntimeLifecycleState.STOPPED
+                return
+            if self._drain_task is None:
+                self._state = RuntimeLifecycleState.DRAINING
+                self._drain_task = asyncio.create_task(
+                    self._drain_and_stop_impl(), name="cb-runtime-drain"
+                )
+            drain_task = self._drain_task
 
+        await asyncio.shield(drain_task)
+
+    async def _drain_and_stop_impl(self) -> None:
         funnel_task = self._funnel_task
         self._funnel_task = None
         deferred_timer = self._deferred_timer_task
@@ -799,6 +817,7 @@ class CoolBreezeRuntime:
             if self.memory_store is not None:
                 self.memory_store.close()
             self._state = RuntimeLifecycleState.STOPPED
+            self._drain_task = None
             if pending_cancel is not None:
                 raise pending_cancel
 

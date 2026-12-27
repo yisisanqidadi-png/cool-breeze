@@ -2,7 +2,7 @@
 
 本文档阐述 **Cool Breeze**（AIHT2027 课题 5.1：低并发模型下的事件驱动 Personal Agent 框架与高频信号处理）的端到端系统设计、数学模型、并发抢占机制、存储结构与评测方法论。
 
-> **实现边界说明（v0.4.0）**：本文档完整覆盖 **Sprint 0–2 抢占调度、全漏斗与 SQLite WAL/FTS5 记忆闭环**，以及 **v0.4.0 四大新增能力**：① P0 实况接地与 Chat 自然语言动态规则引擎（`dynamic_rules` 持久化 + 一键撤销 + `urgency=5` 护栏）；② 四模态双模式只读适配器（`device_telemetry` / `audio_voice` / `camera_vision` + 智能眼镜回放）；③ 专注态自适应 L0 滑窗与紧凑 L2 上下文（原版 `S1`–`S5` Token 节省 **`-82.4% ≥ 80%`**）、`2B-Lite` 三层神经 L1 后端（OpenVINO NPU → ONNX CPU INT8 → 词法）与 `BreezeBench-v2`（`S6`/`S7` Failure Case Analysis + 825 条真实两日轨迹评测）；④ 统一 `cool-breeze` CLI/Daemon 入口与外部 Agent 桥接方案（见 [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)）。
+> **实现边界说明（v0.4.1）**：本文档完整覆盖 **Sprint 0–2 抢占调度、全漏斗与 SQLite WAL/FTS5 记忆闭环**，以及 **v0.4 四大新增能力与 v0.4.1 全面审计加固**：① P0 实况接地与 Chat 自然语言动态规则引擎（`dynamic_rules` 持久化 + 一键撤销 + `urgency=5` 护栏）；② 四模态双模式只读适配器（`device_telemetry` / `audio_voice` / `camera_vision` + 智能眼镜回放）；③ 专注态自适应 L0 滑窗与紧凑 L2 上下文（原版 `S1`–`S5` Token 节省 **`-82.1% ≥ 80%`**）、`2B-Lite` 三层神经 L1 后端（OpenVINO NPU → ONNX CPU INT8 → 词法）与 `BreezeBench-v2`（`S6`/`S7` Failure Case Analysis + 825 条真实两日轨迹评测）；④ 统一 `cool-breeze` CLI/Daemon 入口与外部 Agent 桥接方案（见 [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)）。
 
 ---
 
@@ -371,11 +371,11 @@ stateDiagram-v2
 
 ### 7.2 双模式看板、Chat 实况接地与统一 CLI（`web/`、`cli.py` & `app.py`）
 
-- **`demo_replay` 模式**（魔搭创空间默认入口 [app.py](../app.py)）：零 GPU 运行 `ScaledClock` + Arc 130T 校准仿真器，支持 S1–S5 与四模态演示流实时播放、P0 Chat 实况接地提问与自然语言实时改规则（附一键撤销与规则抽屉）、现场切换抢占（B3 vs B2a）与 L1（B3 vs B2b）开关，并为每位访客提供 `HttpOnly` Cookie 隔离会话。
+- **`demo_replay` 模式**（魔搭创空间默认入口 [app.py](../app.py)）：零 GPU 运行 `ScaledClock` + Arc 130T 校准仿真器，支持 S1–S7 与四模态演示流实时播放、P0 Chat 实况接地提问与自然语言实时改规则（附一键撤销与规则抽屉）、现场切换抢占（B3 vs B2a）与 L1（B3 vs B2b）开关，并为每位访客提供 `HttpOnly` Cookie + `X-Cool-Breeze-Session` / WS 令牌双轨跨站 `<iframe>` 隔离会话（`/api/health` 保持无状态探活不占用槽位）。
 - **`local_live` 模式 & 统一 `cool-breeze` CLI**（[cli.py](../src/cool_breeze/cli.py)）：提供 `cool-breeze run / replay / bench / dashboard / record / probe` 六大子命令；`local_live` 默认严格绑定 `127.0.0.1` 并实施 WebSocket 同源校验，外部 Agent 桥接方案详见 [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)。
 
 ### 7.3 `BreezeBench-v2` 与诚实 Failure Case Analysis（v0.4 Step 3）
 
-在严格保留原版 `S1`–`S5`（`B3` 达成 **Token `-82.4% ≥ 80%`**、`F1 = 1.00`、`FIR = 0.0%`）的前提下，`BreezeBench-v2` 新增 `S6_multimodal_chat_rules`（四模态高频流 + 流中 Chat 动态规则 + `urgency=5` 护栏）与 `S7_adversarial_hard_cases`（零词法重叠口语急事 + 反讽/历史复盘硬负例），自动输出结构化 `FailureCaseRecord` 报表，并支持通过 `evaluate_real_capture_trace()` 回放评测真实脱敏采集轨迹（完整结果见 [BREEZEBENCH_V2_REPORT.md](BREEZEBENCH_V2_REPORT.md)）。
+在严格保留原版 `S1`–`S5`（`B3` 达成 **Token `-82.1% ≥ 80%`**、`F1 = 1.00`、`FIR = 0.0%`）的前提下，`BreezeBench-v2` 新增 `S6_multimodal_chat_rules`（四模态高频流 + 流中 Chat 动态规则 + `urgency=5` 护栏）与 `S7_adversarial_hard_cases`（零词法重叠口语急事 + 反讽/历史复盘硬负例），自动输出结构化 `FailureCaseRecord` 报表，并支持通过 `evaluate_real_capture_trace()` 回放评测真实脱敏采集轨迹（完整结果见 [BREEZEBENCH_V2_REPORT.md](BREEZEBENCH_V2_REPORT.md)）。
 
 真机本地运行配置模板请参阅 [configs/local_ai_pc_225h.yaml](../configs/local_ai_pc_225h.yaml)。

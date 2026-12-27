@@ -113,6 +113,19 @@ def _read_git_snapshot(root: Path) -> _GitSnapshot | None:
                 head_ref = ref_file.read_text(encoding="utf-8", errors="ignore").strip()[:12]
             except OSError:
                 head_ref = "unknown"
+        else:
+            head_ref = "unknown"
+            packed = git_dir / "packed-refs"
+            if packed.is_file():
+                with contextlib.suppress(OSError):
+                    for line in packed.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        line = line.strip()
+                        if not line or line.startswith("#") or line.startswith("^"):
+                            continue
+                        parts = line.split(" ", 1)
+                        if len(parts) == 2 and parts[1].strip() == ref_rel:
+                            head_ref = parts[0][:12]
+                            break
 
     log_file = git_dir / "logs" / "HEAD"
     log_mtime_ns = 0
@@ -167,6 +180,7 @@ class WorkspaceWatchAdapter(BasePollingAdapter):
         self._backend: Literal["watchdog", "polling"] = "polling"
         self._observer: object | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._pending_tasks: set[asyncio.Task[object]] = set()
 
     @property
     def config(self) -> WorkspaceWatchConfig:
@@ -393,6 +407,26 @@ class WorkspaceWatchAdapter(BasePollingAdapter):
             def __init__(self, root: Path) -> None:
                 self._root = root
 
+            def _schedule_emit(self, kind: str, rel_posix: str) -> None:
+                if not adapter._running or loop.is_closed():
+                    return
+
+                def _spawn() -> None:
+                    if not adapter._running:
+                        return
+                    t: asyncio.Task[object] = asyncio.create_task(
+                        adapter._emit_file_event(
+                            root=self._root,
+                            event_kind=kind,
+                            rel_posix=rel_posix,
+                        )
+                    )
+                    adapter._pending_tasks.add(t)
+                    t.add_done_callback(adapter._pending_tasks.discard)
+
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(_spawn)
+
             def _dispatch(self, event: FileSystemEvent, kind: str) -> None:
                 if event.is_directory:
                     return
@@ -403,15 +437,7 @@ class WorkspaceWatchAdapter(BasePollingAdapter):
                     rel_posix = src_path.resolve().relative_to(self._root).as_posix()
                 except ValueError:
                     return
-                if adapter._running and not loop.is_closed():
-                    loop.call_soon_threadsafe(
-                        asyncio.create_task,
-                        adapter._emit_file_event(
-                            root=self._root,
-                            event_kind=kind,
-                            rel_posix=rel_posix,
-                        ),
-                    )
+                self._schedule_emit(kind, rel_posix)
 
             def on_created(self, event: FileSystemEvent) -> None:
                 self._dispatch(event, "created")
@@ -431,15 +457,7 @@ class WorkspaceWatchAdapter(BasePollingAdapter):
                             rel_posix = dest_path.resolve().relative_to(self._root).as_posix()
                         except ValueError:
                             return
-                        if adapter._running and not loop.is_closed():
-                            loop.call_soon_threadsafe(
-                                asyncio.create_task,
-                                adapter._emit_file_event(
-                                    root=self._root,
-                                    event_kind="moved",
-                                    rel_posix=rel_posix,
-                                ),
-                            )
+                        self._schedule_emit("moved", rel_posix)
 
         observer = Observer()
         try:
@@ -492,7 +510,17 @@ class WorkspaceWatchAdapter(BasePollingAdapter):
             await self._clock.sleep(self._config.poll_interval_ms / 1000.0)
             if not self._running:
                 break
-            await self.poll_once()
+            try:
+                await self.poll_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self._stats.errors += 1
+            if len(self._last_emitted_by_key) > 2048:
+                cutoff = self._clock.now_ms() - max(self._config.debounce_ms * 4, 60_000)
+                self._last_emitted_by_key = {
+                    k: v for k, v in self._last_emitted_by_key.items() if v >= cutoff
+                }
 
     async def stop(self) -> None:
         observer = self._observer
@@ -506,6 +534,12 @@ class WorkspaceWatchAdapter(BasePollingAdapter):
                     stop_fn()
                 if callable(join_fn):
                     await asyncio.to_thread(join_fn, 2.0)
+        for task in list(self._pending_tasks):
+            if not task.done():
+                task.cancel()
+        if self._pending_tasks:
+            await asyncio.gather(*list(self._pending_tasks), return_exceptions=True)
+            self._pending_tasks.clear()
 
 
 __all__ = [

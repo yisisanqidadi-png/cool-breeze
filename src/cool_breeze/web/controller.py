@@ -17,15 +17,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import math
+import re
 import secrets
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from cool_breeze.adapters import (
     AdapterManager,
@@ -126,8 +128,43 @@ _MAX_RUNTIME_HISTORY = 200
 _WS_CLIENT_QUEUE_MAX = 256
 
 
+_USER_RULE_INTENT_RE = re.compile(
+    r"(?:静默|静音|屏蔽|勿扰|别提醒|不再提醒|别再|不再给我|别给我|不要给我|不想看|过滤|挡掉|关注|盯紧|提权|设为\s*vip|加\s*vip|取消|撤销|清空|删除|移除|查看|列出|切到|切换|进入|回到)"
+    r"|\b(?:mute|silence|block|filter|hide|watch|vip|undo|clear|remove|delete|list|focus|deep_work|in_meeting|idle)\b",
+    re.IGNORECASE,
+)
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_builtin_scenarios() -> tuple[dict[str, Any], ...]:
+    items: list[dict[str, Any]] = []
+    for sc in V2_SCENARIOS:
+        ds = build_scenario(sc)
+        items.append(
+            {
+                "id": sc.value,
+                "title": ds.title,
+                "description": ds.description,
+                "event_count": len(ds.events),
+                "kind": "breezebench_v1" if sc in DEFAULT_SCENARIOS else "breezebench_v2",
+            }
+        )
+    items.append(
+        {
+            "id": "multimodal_demo_v1",
+            "title": "4-Modality Hardware & Host Demo (Text + Telemetry + Voice + Vision)",
+            "description": "4 模态综合演练：办公文本 + 本机系统遥测/专注态 + 麦克风语音 + 摄像头/智能眼镜视觉。",
+            "event_count": len(build_multimodal_demo_events()),
+            "kind": "multimodal_demo",
+        }
+    )
+    return tuple(items)
+
+
 class DashboardConfig(BaseModel):
     """Configuration for `DashboardController`."""
+
+    model_config = ConfigDict(extra="forbid")
 
     mode: DashboardMode = "demo_replay"
     repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[3])
@@ -380,27 +417,7 @@ class DashboardController:
     def list_scenarios(self) -> list[dict[str, Any]]:
         if self._config.mode == "local_live":
             return []
-        items: list[dict[str, Any]] = []
-        for sc in V2_SCENARIOS:
-            ds = build_scenario(sc)
-            items.append(
-                {
-                    "id": sc.value,
-                    "title": ds.title,
-                    "description": ds.description,
-                    "event_count": len(ds.events),
-                    "kind": "breezebench_v1" if sc in DEFAULT_SCENARIOS else "breezebench_v2",
-                }
-            )
-        items.append(
-            {
-                "id": "multimodal_demo_v1",
-                "title": "4-Modality Hardware & Host Demo (Text + Telemetry + Voice + Vision)",
-                "description": "4 模态综合演练：办公文本 + 本机系统遥测/专注态 + 麦克风语音 + 摄像头/智能眼镜视觉。",
-                "event_count": len(build_multimodal_demo_events()),
-                "kind": "multimodal_demo",
-            }
-        )
+        items: list[dict[str, Any]] = [dict(item) for item in _cached_builtin_scenarios()]
         mini = self._config.repo_root / "datasets" / "mini_burst_preemption.jsonl"
         if mini.exists():
             items.append(
@@ -471,7 +488,13 @@ class DashboardController:
                     "Local capture replay is disabled (pass allow_local_captures=True for local use)"
                 )
             filename = scenario_id.split(":", 1)[1].strip()
-            if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            if (
+                not filename
+                or not filename.lower().endswith(".jsonl")
+                or "/" in filename
+                or "\\" in filename
+                or ".." in filename
+            ):
                 raise ValueError("Invalid capture filename")
             captures_dir = (
                 self._config.capture_dir or (self._config.repo_root / "data" / "captures")
@@ -479,7 +502,10 @@ class DashboardController:
             target = (captures_dir / filename).resolve()
             if not _is_path_within(target, captures_dir) or not target.is_file():
                 raise ValueError(f"Capture file not found: {filename}")
-            raw_events = load_jsonl_events(target, validate_monotonic=True)
+            try:
+                raw_events = load_jsonl_events(target, validate_monotonic=True)
+            except Exception as exc:
+                raise ValueError(f"Failed to parse capture trace: {filename}") from exc
             rebased: list[RawEvent] = []
             cur_ts = 0
             prev_ts = raw_events[0].timestamp_ms if raw_events else 0
@@ -994,91 +1020,95 @@ class DashboardController:
                 return
             self._started = True
             self._reset_telemetry()
-
-            if self._config.mode == "local_live":
-                clock = RealClock()
-                self._clock = clock
-                self._session_epoch_ms = clock.now_ms()
-                provider = OpenAICompatProvider(
-                    OpenAICompatConfig(
-                        base_url=self._config.local_base_url,
-                        model=self._config.local_model,
-                        api_key=self._config.local_api_key,
-                        trust_env=False,
-                    ),
-                    clock=clock,
-                )
-                self._provider = provider
-                db_path = self._config.local_memory_db or (
-                    self._config.repo_root / "data" / "breeze_memory.db"
-                )
-                db_path.parent.mkdir(parents=True, exist_ok=True)
-                self._runtime = await self._build_and_start_runtime(
-                    clock=clock,
-                    provider=provider,
-                    enable_preemption=self._enable_preemption,
-                    enable_l1=self._enable_l1,
-                    memory_db_path=db_path,
-                )
-                self._hydrate_persisted_live_memory()
-
-                mgr = AdapterManager(self._runtime.bus)
-                out_dir = self._config.capture_dir or (
-                    self._config.repo_root / "data" / "captures"
-                )
-                if self._config.enable_focus_adapter:
-                    mgr.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
-                if self._config.enable_telemetry_adapter:
-                    mgr.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
-                if self._config.watch_paths:
-                    mgr.add(
-                        WorkspaceWatchAdapter(
-                            config=WorkspaceWatchConfig(
-                                paths=self._config.watch_paths,
-                                exclude_paths=[out_dir],
-                            ),
-                            clock=clock,
-                        )
+            try:
+                if self._config.mode == "local_live":
+                    clock = RealClock()
+                    self._clock = clock
+                    self._session_epoch_ms = clock.now_ms()
+                    provider = OpenAICompatProvider(
+                        OpenAICompatConfig(
+                            base_url=self._config.local_base_url,
+                            model=self._config.local_model,
+                            api_key=self._config.local_api_key,
+                            trust_env=False,
+                        ),
+                        clock=clock,
                     )
-                if self._config.enable_trace_recorder:
-                    self._recorder = TraceRecorder(TraceRecorderConfig(output_dir=out_dir))
-                    await self._recorder.start(self._runtime.bus)
-                await mgr.start_all()
-                self._adapter_manager = mgr
-                self._push_activity(
-                    "system",
-                    "Local Live 模式已就绪",
-                    f"模型端点 {self._config.local_base_url} ({self._config.local_model})",
-                )
-            else:
-                clock = ScaledClock(start_ms=0, speedup=self._replay_speedup)
-                self._clock = clock
-                self._session_epoch_ms = 0
-                provider = ThrottledSimProvider(
-                    clock=clock,
-                    name=self._replay_cfg.provider_name,
-                    ttft_ms=self._replay_cfg.ttft_ms,
-                    prefill_tokens_per_sec=self._replay_cfg.prefill_tokens_per_sec,
-                    decode_tokens_per_sec=self._replay_cfg.decode_tokens_per_sec,
-                    default_output_tokens=self._replay_cfg.bg_output_tokens,
-                )
-                self._provider = provider
-                self._runtime = await self._build_and_start_runtime(
-                    clock=clock,
-                    provider=provider,
-                    enable_preemption=self._enable_preemption,
-                    enable_l1=self._enable_l1,
-                    memory_db_path=":memory:",
-                )
-                self._push_activity(
-                    "system",
-                    "Demo Replay 交互模式已就绪",
-                    "可一键启动 S1–S7 压力场景或四模态演示，运行中可随时插话 P0 体验流式抢占与自然语言动态规则。",
-                )
+                    self._provider = provider
+                    db_path = self._config.local_memory_db or (
+                        self._config.repo_root / "data" / "breeze_memory.db"
+                    )
+                    db_path.parent.mkdir(parents=True, exist_ok=True)
+                    self._runtime = await self._build_and_start_runtime(
+                        clock=clock,
+                        provider=provider,
+                        enable_preemption=self._enable_preemption,
+                        enable_l1=self._enable_l1,
+                        memory_db_path=db_path,
+                    )
+                    self._hydrate_persisted_live_memory()
 
-            self._metrics_task = asyncio.create_task(
-                self._metrics_heartbeat_loop(), name="cool-breeze-web-metrics"
-            )
+                    mgr = AdapterManager(self._runtime.bus)
+                    out_dir = self._config.capture_dir or (
+                        self._config.repo_root / "data" / "captures"
+                    )
+                    if self._config.enable_focus_adapter:
+                        mgr.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
+                    if self._config.enable_telemetry_adapter:
+                        mgr.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
+                    if self._config.watch_paths:
+                        mgr.add(
+                            WorkspaceWatchAdapter(
+                                config=WorkspaceWatchConfig(
+                                    paths=self._config.watch_paths,
+                                    exclude_paths=[out_dir],
+                                ),
+                                clock=clock,
+                            )
+                        )
+                    if self._config.enable_trace_recorder:
+                        self._recorder = TraceRecorder(TraceRecorderConfig(output_dir=out_dir))
+                        await self._recorder.start(self._runtime.bus)
+                    await mgr.start_all()
+                    self._adapter_manager = mgr
+                    self._push_activity(
+                        "system",
+                        "Local Live 模式已就绪",
+                        f"模型端点 {self._config.local_base_url} ({self._config.local_model})",
+                    )
+                else:
+                    clock = ScaledClock(start_ms=0, speedup=self._replay_speedup)
+                    self._clock = clock
+                    self._session_epoch_ms = 0
+                    provider = ThrottledSimProvider(
+                        clock=clock,
+                        name=self._replay_cfg.provider_name,
+                        ttft_ms=self._replay_cfg.ttft_ms,
+                        prefill_tokens_per_sec=self._replay_cfg.prefill_tokens_per_sec,
+                        decode_tokens_per_sec=self._replay_cfg.decode_tokens_per_sec,
+                        default_output_tokens=self._replay_cfg.bg_output_tokens,
+                    )
+                    self._provider = provider
+                    self._runtime = await self._build_and_start_runtime(
+                        clock=clock,
+                        provider=provider,
+                        enable_preemption=self._enable_preemption,
+                        enable_l1=self._enable_l1,
+                        memory_db_path=":memory:",
+                    )
+                    self._push_activity(
+                        "system",
+                        "Demo Replay 交互模式已就绪",
+                        "可一键启动 S1–S7 压力场景或四模态演示，运行中可随时插话 P0 体验流式抢占与自然语言动态规则。",
+                    )
+
+                self._metrics_task = asyncio.create_task(
+                    self._metrics_heartbeat_loop(), name="cool-breeze-web-metrics"
+                )
+            except Exception:
+                self._started = False
+                await self._stop_runtime_unlocked()
+                raise
 
     async def stop(self) -> None:
         """Cleanly shut down runtime, adapters, replay tasks, and heartbeat loop."""
@@ -1261,9 +1291,11 @@ class DashboardController:
             self._metrics_dirty = True
         return result
 
-    async def apply_rule_action(self, action: RuleAction) -> dict[str, Any]:
-        """Apply one schema-validated `RuleAction` via REST API."""
-        res = await self._execute_rule_actions([action], origin="api")
+    async def apply_rule_actions(
+        self, actions: list[RuleAction], *, origin: str = "api"
+    ) -> dict[str, Any]:
+        """Apply one or more schema-validated `RuleAction`s via REST API."""
+        res = await self._execute_rule_actions(actions, origin=origin)
         return {
             "summary": res.summary_text,
             "changed_rule_ids": res.changed_rule_ids,
@@ -1272,6 +1304,10 @@ class DashboardController:
             ),
             **self.list_rules(),
         }
+
+    async def apply_rule_action(self, action: RuleAction) -> dict[str, Any]:
+        """Apply one schema-validated `RuleAction` via REST API."""
+        return await self.apply_rule_actions([action], origin="api")
 
     async def remove_rule(self, rule_id: str) -> dict[str, Any]:
         """Deactivate a dynamic rule by ID (undoable)."""
@@ -1388,7 +1424,10 @@ class DashboardController:
 
         if self._recent_observations:
             obs_items = [
-                f"{o['source']}:{o['channel_id']}({o['status']},s={o['score']}) {o['preview']}"
+                _sanitize_p0_snippet(
+                    f"{o['source']}:{o['channel_id']}({o['status']},s={o['score']}) {o['preview']}",
+                    120,
+                )
                 for o in list(self._recent_observations)[-4:]
             ]
             lines.append("近期观测事件: " + " | ".join(obs_items))
@@ -1475,14 +1514,24 @@ class DashboardController:
             metadata={
                 "raw_user_query": cleaned,
                 "grounded_reply_hint": sim_hint,
+                # Grounded P0 context carries personal memory/observations -> pin local-only.
+                "privacy_sensitive": True,
             },
         )
 
         # Track 2: Parse optional `[RULE_ACTIONS]...[/RULE_ACTIONS]` emitted by Qwen3-4B in local_live.
-        visible_reply, llm_actions = extract_llm_rule_actions(res.content)
-        if not parsed_actions and llm_actions:
-            rule_exec = await self._execute_rule_actions(llm_actions, origin="chat_llm")
-            rule_receipt = rule_exec.summary_text
+        # Defense against indirect prompt injection: only execute when the user query itself
+        # shows customization intent, and never auto-apply `force_mute=True` or `clear_rules`.
+        visible_reply, raw_llm_actions = extract_llm_rule_actions(res.content)
+        if not parsed_actions and raw_llm_actions and _USER_RULE_INTENT_RE.search(cleaned):
+            safe_llm_actions = [
+                act
+                for act in raw_llm_actions[:4]
+                if not act.force_mute and act.action != RuleActionType.CLEAR_RULES
+            ]
+            if safe_llm_actions:
+                rule_exec = await self._execute_rule_actions(safe_llm_actions, origin="chat_llm")
+                rule_receipt = rule_exec.summary_text
         if not visible_reply and rule_receipt:
             visible_reply = rule_receipt
         elif rule_receipt and rule_receipt not in visible_reply and not parsed_actions:

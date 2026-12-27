@@ -263,6 +263,8 @@ class ScenarioRunResult(BaseModel):
     raw_p1_queue_waits_ms: list[float] = Field(default_factory=list)
     raw_p1_e2e_ms: list[float] = Field(default_factory=list)
     raw_gt_urgent_e2e_ms: list[float] = Field(default_factory=list)
+    raw_bg_e2e_ms: list[float] = Field(default_factory=list)
+    l2_silent_count: int = Field(default=0, ge=0)
 
 
 class BaselineSuiteSummary(BaseModel):
