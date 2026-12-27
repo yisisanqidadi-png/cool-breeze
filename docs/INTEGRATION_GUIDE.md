@@ -98,7 +98,7 @@ curl -X POST http://127.0.0.1:8765/events \
 | 接口 | 方法 | 作用 | 示例载荷 / 说明 |
 | :--- | :---: | :--- | :--- |
 | `/ws` | WebSocket | 实时订阅 `slot_event`、`l1_eval`、`decision`、`digest_flush`、`rules_updated` 遥测与过滤后决策流 | 下游 Agent 仅需监听 `decision.action == "interrupt"` 或 `digest_flush` 事件 |
-| `/api/chat` | `POST` | 前台 `P0` 抢占式提问，同时支持自然语言实时改规则 | `{"query": "接下来30分钟静默 #marketing-bot，重点关注 客户演示"}` |
+| `/api/chat` | `POST` | 前台 `P0` 抢占式提问，同时支持自然语言实时改规则 | `{"content": "接下来30分钟静默 #marketing-bot，重点关注 客户演示"}` |
 | `/api/rules` | `GET` / `POST` | 查询当前生效规则，或以结构化 JSON 直接增删规则 | `{"command": "静默 #ops-bot 60分钟"}` |
 | `/api/rules/undo` | `POST` | 一键撤销最近一次 Chat / API 规则变更 | 返回撤销回执与最新活跃规则表 |
 | `/api/feedback` | `POST` | 回传 `useful` / `snooze` / `suppress` 闭环反馈 | 连续 2 次 `suppress` 自动触发 L1 0-Token 静默 |

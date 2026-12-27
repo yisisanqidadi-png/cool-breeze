@@ -62,5 +62,5 @@ if __name__ == "__main__":
         os.environ.get("COOL_BREEZE_HOST"),
         allow_non_loopback=allow_non_loopback,
     )
-    port = int(os.environ.get("COOL_BREEZE_PORT", "7860"))
+    port = int(os.environ.get("COOL_BREEZE_PORT") or os.environ.get("PORT") or "7860")
     uvicorn.run(app, host=host, port=port, log_level="info")

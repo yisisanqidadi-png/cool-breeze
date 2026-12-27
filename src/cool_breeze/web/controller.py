@@ -65,6 +65,7 @@ from cool_breeze.core import (
 )
 from cool_breeze.eval import (
     DEFAULT_SCENARIOS,
+    V2_SCENARIOS,
     ScenarioId,
     build_scenario,
 )
@@ -380,7 +381,7 @@ class DashboardController:
         if self._config.mode == "local_live":
             return []
         items: list[dict[str, Any]] = []
-        for sc in DEFAULT_SCENARIOS:
+        for sc in V2_SCENARIOS:
             ds = build_scenario(sc)
             items.append(
                 {
@@ -388,7 +389,7 @@ class DashboardController:
                     "title": ds.title,
                     "description": ds.description,
                     "event_count": len(ds.events),
-                    "kind": "breezebench_v1",
+                    "kind": "breezebench_v1" if sc in DEFAULT_SCENARIOS else "breezebench_v2",
                 }
             )
         items.append(
@@ -431,15 +432,18 @@ class DashboardController:
 
     def _load_scenario_events(
         self, scenario_id: str
-    ) -> tuple[list[RawEvent], str, dict[str, list[FeedbackKind]]]:
-        # 1. Built-in BreezeBench-v1 scenario (preserving post-delivery feedback hooks!)
-        for sc in DEFAULT_SCENARIOS:
+    ) -> tuple[list[RawEvent], str, dict[str, list[FeedbackKind]], dict[int, list[str]]]:
+        # 1. Built-in BreezeBench-v1 / v2 scenario (preserving feedback & mid-stream Chat rules!)
+        for sc in V2_SCENARIOS:
             if scenario_id == sc.value:
                 ds = build_scenario(sc)
                 hooks: dict[str, list[FeedbackKind]] = {
                     k: list(v) for k, v in ds.feedback_hooks.items()
                 }
-                return ds.events, ds.title, hooks
+                chat_hooks: dict[int, list[str]] = {
+                    int(ts): list(cmds) for ts, cmds in ds.chat_rule_hooks.items()
+                }
+                return ds.events, ds.title, hooks, chat_hooks
 
         # 1b. Built-in 4-modality Track 5.1 showcase demo
         if scenario_id == "multimodal_demo_v1":
@@ -449,15 +453,16 @@ class DashboardController:
                     load_jsonl_events(mm_file, validate_monotonic=True),
                     "4-Modality Hardware & Host Demo",
                     {},
+                    {},
                 )
-            return build_multimodal_demo_events(), "4-Modality Hardware & Host Demo", {}
+            return build_multimodal_demo_events(), "4-Modality Hardware & Host Demo", {}, {}
 
         # 2. Built-in mini_burst_preemption.jsonl
         if scenario_id == "mini_burst_preemption":
             mini = self._config.repo_root / "datasets" / "mini_burst_preemption.jsonl"
             if not mini.exists():
                 raise ValueError("mini_burst_preemption.jsonl not found")
-            return load_jsonl_events(mini, validate_monotonic=True), "Mini Burst Preemption", {}
+            return load_jsonl_events(mini, validate_monotonic=True), "Mini Burst Preemption", {}, {}
 
         # 3. Local captured JSONL (strictly opt-in & confined to captures_dir)
         if scenario_id.startswith("capture:"):
@@ -484,7 +489,7 @@ class DashboardController:
                     cur_ts += delta
                     prev_ts = ev.timestamp_ms
                 rebased.append(ev.model_copy(update={"timestamp_ms": cur_ts}))
-            return rebased, f"Real Capture ({filename})", {}
+            return rebased, f"Real Capture ({filename})", {}, {}
 
         raise ValueError(f"Unknown scenario_id: {scenario_id!r}")
 
@@ -1068,7 +1073,7 @@ class DashboardController:
                 self._push_activity(
                     "system",
                     "Demo Replay 交互模式已就绪",
-                    "可一键启动 S1–S5 压力场景，或在运行中随时插话 P0 体验流式抢占。",
+                    "可一键启动 S1–S7 压力场景或四模态演示，运行中可随时插话 P0 体验流式抢占与自然语言动态规则。",
                 )
 
             self._metrics_task = asyncio.create_task(
@@ -1103,7 +1108,7 @@ class DashboardController:
                 raise RuntimeError("Cannot start demo replay while running in local_live mode")
 
             target_sc = scenario_id or self._replay_scenario_id
-            events, title, hooks = self._load_scenario_events(target_sc)
+            events, title, hooks, chat_hooks = self._load_scenario_events(target_sc)
 
             eff_speedup = float(speedup) if speedup is not None else self._replay_speedup
             eff_preempt = (
@@ -1145,7 +1150,7 @@ class DashboardController:
             )
             self._replay_running = True
             self._replay_task = asyncio.create_task(
-                self._replay_feeder(events, title, clock, self._runtime),
+                self._replay_feeder(events, title, clock, self._runtime, chat_hooks),
                 name=f"cool-breeze-replay-{target_sc}",
             )
             self._push_activity(
@@ -1163,7 +1168,10 @@ class DashboardController:
         title: str,
         clock: ScaledClock,
         runtime: CoolBreezeRuntime,
+        chat_rule_hooks: dict[int, list[str]] | None = None,
     ) -> None:
+        pending_rule_times = sorted(chat_rule_hooks.keys()) if chat_rule_hooks else []
+        rule_cursor = 0
         try:
             for ev in events:
                 if not self._replay_running or self._runtime is not runtime:
@@ -1173,6 +1181,17 @@ class DashboardController:
                     await clock.sleep(delay_ms / 1000.0)
                 if not self._replay_running or self._runtime is not runtime:
                     break
+                if chat_rule_hooks:
+                    while (
+                        rule_cursor < len(pending_rule_times)
+                        and pending_rule_times[rule_cursor] <= ev.timestamp_ms
+                    ):
+                        hook_ts = pending_rule_times[rule_cursor]
+                        rule_cursor += 1
+                        for cmd in chat_rule_hooks.get(hook_ts, []):
+                            actions = parse_chat_rule_actions(cmd)
+                            if actions:
+                                await self._execute_rule_actions(actions, origin="replay_chat")
                 self._raw_events_in += 1
                 self._replay_published_events += 1
                 await runtime.publish(ev)

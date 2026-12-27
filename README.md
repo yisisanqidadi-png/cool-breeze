@@ -9,12 +9,13 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 [![Track: AIHT2027 5.1](https://img.shields.io/badge/ModelScope-AIHT2027%20Track%205.1-624AFF)](https://modelscope.cn/)
 [![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T-0071C5)](https://www.intel.com/)
-[![Tests: 250 passed](https://img.shields.io/badge/Tests-250%20passed-22C55E)](tests/)
+[![Tests: 253 passed](https://img.shields.io/badge/Tests-253%20passed-22C55E)](tests/)
 
 > **GitHub 仓库**: [https://github.com/yisisanqidadi-png/cool-breeze](https://github.com/yisisanqidadi-png/cool-breeze)  
-> **v0.4 规范与赛题对齐**: [docs/V04_SPEC.md](docs/V04_SPEC.md) · **外部 Agent / Linger 桥接指南**: [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)  
+> **魔搭社区（ModelScope）创空间 / 数据集**: 部署操作见 [docs/MODELSCOPE_RELEASE_KIT.md](docs/MODELSCOPE_RELEASE_KIT.md)（上线后填入双向链接）  
+> **1 页开题 Proposal**: [docs/PROPOSAL_AIHT2027_5_1.md](docs/PROPOSAL_AIHT2027_5_1.md) · **3 分钟演示脚本**: [docs/DEMO_VIDEO_SCRIPT.md](docs/DEMO_VIDEO_SCRIPT.md) · **外部 Agent 桥接**: [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)  
 > **基准报告**: [BreezeBench-v1 (S1–S5)](docs/BREEZEBENCH_V1_REPORT.md) · [BreezeBench-v2 (S1–S7 + Failure Case Analysis + Real 2-Day Capture)](docs/BREEZEBENCH_V2_REPORT.md)  
-> **AIHT2027 报名材料速查包**: [docs/REGISTRATION_KIT.md](docs/REGISTRATION_KIT.md)
+> **AIHT2027 报名材料速查包**: [docs/REGISTRATION_KIT.md](docs/REGISTRATION_KIT.md) · **v0.4 规范**: [docs/V04_SPEC.md](docs/V04_SPEC.md)
 
 ---
 
@@ -184,6 +185,9 @@ cool-breeze/
 ├── pyproject.toml                   # 项目元数据与可选 extras (dev/live/multimodal/asr/neural)
 ├── README.md                        # 中英双语开源说明与统一 CLI 快速上手
 ├── docs/
+│   ├── PROPOSAL_AIHT2027_5_1.md     # 1 页 AIHT2027 Track 5.1 开题与终版技术方案书
+│   ├── DEMO_VIDEO_SCRIPT.md         # 3 分钟评审演示视频分镜与口播脚本
+│   ├── MODELSCOPE_RELEASE_KIT.md    # 魔搭创空间上线 + BreezeBench-v2 发布与双平台互链手册
 │   ├── V04_SPEC.md                  # v0.4 验收规范与 AIHT2027 Track 5.1 对齐矩阵
 │   ├── ARCHITECTURE.md              # 详细架构、漏斗公式、抢占时序与存储设计
 │   ├── INTEGRATION_GUIDE.md         # Linger / 外部 Agent 零侵入桥接与 NPU 部署指南
@@ -209,7 +213,7 @@ cool-breeze/
 │   ├── eval/                        # BreezeBench-v1/v2 场景、指标、Failure Analysis 与真实回放
 │   ├── adapters/                    # 四模态只读适配器（专注态/工作区/遥测/语音/视觉/Webhook/脱敏录制）
 │   └── web/                         # FastAPI + WebSocket 双模式实时抢占甘特看板与规则面板
-└── tests/                           # 250 项全覆盖单元、抢占、记忆、规则、四模态、CLI 与评测回归测试
+└── tests/                           # 253 项全覆盖单元、抢占、记忆、规则、四模态、CLI、创空间与评测回归测试
 ```
 
 ---
@@ -223,7 +227,7 @@ cool-breeze/
 | **Sprint 2 (`v0.3`)** | 已完成 | `BreezeBench-v1`（`S1`–`S5` × `B0`–`B4`）全量消融与隐私传递污点隔离 |
 | **Sprint 3 Step 1–2** | 已完成 | 零侵入 Win32 专注态/工作区/Webhook 采集录制、双模式 FastAPI+WS 实时抢占甘特看板 |
 | **v0.4 Step 1–4** | **已完成** | P0 实况接地 + Chat 自然语言动态规则 + 四模态双模式适配器 + 原版 `S1–S5` **-82.4% Token** + `2B-Lite` 三层神经 L1 + `BreezeBench-v2`（`S6/S7`/Failure Analysis/825 条真实轨迹）+ 统一 `cool-breeze` CLI & Linger 桥接文档 |
-| **v0.4 Step 5（终版收口）** | 下一站 | 1 页 AIHT2027 开题 Proposal、魔搭创空间 & `BreezeBench-v2` 数据集上线发布包、双向开源互链与演示视频脚本 |
+| **v0.4 Step 5（参赛发布包）** | **已完成** | 1 页 AIHT2027 开题 Proposal、魔搭创空间（S1–S7 + 四模态即点即播）& `BreezeBench-v2` 数据集 Card、3 分钟演示视频分镜脚本与双平台互链清单 |
 
 ---
 
