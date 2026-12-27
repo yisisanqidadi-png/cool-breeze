@@ -110,6 +110,27 @@ adapters:
     enabled: false                         # Opt-in loopback-only HTTP POST http://127.0.0.1:8765/events
     host: "127.0.0.1"
     port: 8765
+  device_telemetry:
+    enabled: true                          # Zero-dep Win32 ctypes / psutil 1Hz host CPU/RAM/battery deadband monitor
+    poll_interval_ms: 1000
+    cpu_warn_percent: 82.0
+    cpu_crit_percent: 92.0
+    ram_warn_percent: 82.0
+    ram_crit_percent: 90.0
+    battery_warn_percent: 25.0
+    battery_crit_percent: 15.0
+  audio_voice:
+    enabled: false                         # Opt-in microphone CPU VAD (+ optional CPU faster-whisper); raw PCM never saved
+    sample_rate: 16000
+    vad_threshold_dbfs: -32.0
+    min_speech_ms: 600
+    asr_backend: "acoustic_only"           # Switch to "faster_whisper" (CPU INT8) when `[asr]` extra is installed
+  camera_vision:
+    enabled: false                         # Opt-in webcam CPU frame-diff (160x120) or wearable glasses replay; raw frames never saved
+    camera_index: 0
+    poll_interval_ms: 300
+    motion_threshold: 0.08
+    away_debounce_ms: 30000
   recorder:
     enabled: true
     output_dir: "data/captures"

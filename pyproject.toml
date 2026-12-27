@@ -30,6 +30,15 @@ live = [
     "uvicorn[standard]>=0.32.0",
     "watchdog>=5.0.0",
 ]
+multimodal = [
+    "psutil>=6.0.0",
+    "numpy>=1.26.0",
+    "sounddevice>=0.5.0",
+    "opencv-python-headless>=4.10.0",
+]
+asr = [
+    "faster-whisper>=1.1.0",
+]
 
 [project.scripts]
 cool-breeze-demo = "cool_breeze.cli:main"

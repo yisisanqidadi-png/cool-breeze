@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class EventSource(StrEnum):
-    """Supported asynchronous signal sources."""
+    """Supported asynchronous signal sources across text, host device, and external hardware."""
 
     IM_GROUP = "im_group"
     EMAIL = "email"
@@ -22,6 +22,10 @@ class EventSource(StrEnum):
     FOCUS_STATE = "focus_state"
     FOREGROUND_CHAT = "fg_chat"
     WEBHOOK = "webhook"
+    # v0.4 Multimodal sources (Track 5.1: host telemetry + external audio/vision hardware)
+    DEVICE_TELEMETRY = "device_telemetry"
+    AUDIO_VOICE = "audio_voice"
+    CAMERA_VISION = "camera_vision"
 
 
 class FocusState(StrEnum):

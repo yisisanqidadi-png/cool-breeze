@@ -25,8 +25,14 @@ if str(SRC_DIR) not in sys.path:
 from cool_breeze.adapters import (  # noqa: E402
     AdapterManager,
     AnonymizerConfig,
+    AudioVoiceAdapter,
+    AudioVoiceConfig,
+    CameraVisionAdapter,
+    CameraVisionConfig,
     FocusAdapterConfig,
     LocalWebhookAdapter,
+    SystemTelemetryAdapter,
+    SystemTelemetryConfig,
     TraceAnonymizer,
     TraceRecorder,
     TraceRecorderConfig,
@@ -164,6 +170,13 @@ async def _run_capture(args: argparse.Namespace) -> None:
         )
         manager.add(webhook_adapter)
 
+    if args.telemetry:
+        manager.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
+    if args.audio:
+        manager.add(AudioVoiceAdapter(config=AudioVoiceConfig(), clock=clock))
+    if args.camera:
+        manager.add(CameraVisionAdapter(config=CameraVisionConfig(), clock=clock))
+
     preview_task: asyncio.Task[None] | None = None
     if args.preview_l0_l1:
         preview_task = asyncio.create_task(
@@ -247,6 +260,9 @@ def main() -> None:
         default=None,
         help="Optional loopback HTTP port (e.g. 8765) for POST /events ingress.",
     )
+    parser.add_argument("--telemetry", action="store_true", help="Enable host CPU/RAM/battery telemetry adapter.")
+    parser.add_argument("--audio", action="store_true", help="Enable live microphone VAD adapter (requires [multimodal]).")
+    parser.add_argument("--camera", action="store_true", help="Enable live camera frame-diff adapter (requires [multimodal]).")
     parser.add_argument("--webhook-token", default=None, help="Optional shared secret token for webhook.")
     parser.add_argument("--salt", default=None, help="Optional deterministic anonymization salt.")
     parser.add_argument(

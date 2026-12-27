@@ -30,11 +30,14 @@ from pydantic import BaseModel, Field
 from cool_breeze.adapters import (
     AdapterManager,
     FocusAdapterConfig,
+    SystemTelemetryAdapter,
+    SystemTelemetryConfig,
     TraceRecorder,
     TraceRecorderConfig,
     WindowsFocusAdapter,
     WorkspaceWatchAdapter,
     WorkspaceWatchConfig,
+    build_multimodal_demo_events,
 )
 from cool_breeze.core import (
     Clock,
@@ -74,7 +77,16 @@ from cool_breeze.llm import (
 )
 
 DashboardMode = Literal["demo_replay", "local_live"]
-InjectPreset = Literal["noise_burst", "subtle_urgent", "explicit_outage", "routine_work", "custom"]
+InjectPreset = Literal[
+    "noise_burst",
+    "subtle_urgent",
+    "explicit_outage",
+    "routine_work",
+    "telemetry_spike",
+    "voice_urgent",
+    "glasses_vision",
+    "custom",
+]
 FeedbackKind = Literal["useful", "snooze", "suppress"]
 
 _MAX_GANTT_SPANS = 360
@@ -131,6 +143,7 @@ class DashboardConfig(BaseModel):
     local_api_key: str = "local-no-key"
     local_memory_db: Path | None = None
     enable_focus_adapter: bool = True
+    enable_telemetry_adapter: bool = False
     watch_paths: list[Path] = Field(default_factory=list)
     enable_trace_recorder: bool = False
     capture_dir: Path | None = None
@@ -378,6 +391,15 @@ class DashboardController:
                     "kind": "breezebench_v1",
                 }
             )
+        items.append(
+            {
+                "id": "multimodal_demo_v1",
+                "title": "4-Modality Hardware & Host Demo (Text + Telemetry + Voice + Vision)",
+                "description": "4 模态综合演练：办公文本 + 本机系统遥测/专注态 + 麦克风语音 + 摄像头/智能眼镜视觉。",
+                "event_count": len(build_multimodal_demo_events()),
+                "kind": "multimodal_demo",
+            }
+        )
         mini = self._config.repo_root / "datasets" / "mini_burst_preemption.jsonl"
         if mini.exists():
             items.append(
@@ -418,6 +440,17 @@ class DashboardController:
                     k: list(v) for k, v in ds.feedback_hooks.items()
                 }
                 return ds.events, ds.title, hooks
+
+        # 1b. Built-in 4-modality Track 5.1 showcase demo
+        if scenario_id == "multimodal_demo_v1":
+            mm_file = self._config.repo_root / "datasets" / "multimodal_demo_v1.jsonl"
+            if mm_file.exists():
+                return (
+                    load_jsonl_events(mm_file, validate_monotonic=True),
+                    "4-Modality Hardware & Host Demo",
+                    {},
+                )
+            return build_multimodal_demo_events(), "4-Modality Hardware & Host Demo", {}
 
         # 2. Built-in mini_burst_preemption.jsonl
         if scenario_id == "mini_burst_preemption":
@@ -990,6 +1023,8 @@ class DashboardController:
                 )
                 if self._config.enable_focus_adapter:
                     mgr.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
+                if self._config.enable_telemetry_adapter:
+                    mgr.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
                 if self._config.watch_paths:
                     mgr.add(
                         WorkspaceWatchAdapter(
@@ -1556,6 +1591,66 @@ class DashboardController:
                         f"#{self._inject_seq}，请有空审阅。"
                     ),
                     metadata={"topic": "ops-kpi-report"},
+                )
+            )
+        elif preset == "telemetry_spike":
+            self._inject_seq += 1
+            events_to_send.append(
+                RawEvent(
+                    event_id=f"ui-inj-{self._inject_seq:04d}",
+                    timestamp_ms=now_ms,
+                    source=EventSource.DEVICE_TELEMETRY,
+                    channel_id="system-telemetry",
+                    sender="telemetry_probe",
+                    content="[本机遥测] 内存占用达到 93.4%（剩余 1820 MB），存在 OOM 溢出风险，请立即释放显存或关闭高占用进程！",
+                    metadata={
+                        "modality": "host_device",
+                        "hardware_kind": "host_pc",
+                        "event_kind": "telemetry_alert",
+                        "ram_percent": 93.4,
+                        "ram_available_mb": 1820,
+                        "urgent": True,
+                    },
+                )
+            )
+        elif preset == "voice_urgent":
+            self._inject_seq += 1
+            events_to_send.append(
+                RawEvent(
+                    event_id=f"ui-inj-{self._inject_seq:04d}",
+                    timestamp_ms=now_ms,
+                    source=EventSource.AUDIO_VOICE,
+                    channel_id="mic-voice",
+                    sender="audio_vad",
+                    content="[语音硬件] 麦克风捕获同事口头急事：payment-gateway 回调成功率掉到 54%，客户演示前必须回滚！",
+                    metadata={
+                        "modality": "audio",
+                        "hardware_kind": "microphone",
+                        "event_kind": "voice_utterance",
+                        "speech_duration_ms": 2800,
+                        "peak_dbfs": -15.2,
+                        "privacy_sensitive": True,
+                        "urgent": True,
+                    },
+                )
+            )
+        elif preset == "glasses_vision":
+            self._inject_seq += 1
+            events_to_send.append(
+                RawEvent(
+                    event_id=f"ui-inj-{self._inject_seq:04d}",
+                    timestamp_ms=now_ms,
+                    source=EventSource.CAMERA_VISION,
+                    channel_id="smart-glasses",
+                    sender="wearable_glasses",
+                    content="[智能眼镜视觉] 白板与会议室门牌识别：10 分钟后客户评审演示，需核对 payment-gateway 清单。",
+                    metadata={
+                        "modality": "vision",
+                        "hardware_kind": "smart_glasses",
+                        "event_kind": "glasses_scene",
+                        "motion_ratio": 0.16,
+                        "privacy_sensitive": True,
+                    },
                 )
             )
         else:

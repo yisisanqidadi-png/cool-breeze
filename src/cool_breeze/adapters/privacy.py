@@ -51,7 +51,18 @@ _SENSITIVE_META_KEY_RE = re.compile(
     r"(?i)(?:password|passwd|pwd|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key|ssn|phone|email)"
 )
 _STRIPPED_META_KEYS: frozenset[str] = frozenset(
-    {"raw_window_title", "window_title", "_caller_event_id"}
+    {
+        "raw_window_title",
+        "window_title",
+        "_caller_event_id",
+        "raw_audio",
+        "audio_bytes",
+        "pcm_bytes",
+        "raw_frame",
+        "image_bytes",
+        "frame_bytes",
+        "screenshot_bytes",
+    }
 )
 _SAFE_GENERATED_EVENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 
@@ -63,9 +74,29 @@ _VALID_ENUM_METADATA: dict[str, frozenset[str]] = {
     "app_category": frozenset(
         {"ide_or_editor", "meeting", "communication", "browser", "idle_or_locked", "desktop", "other"}
     ),
-    "event_kind": frozenset({"created", "modified", "deleted", "moved"}),
+    "event_kind": frozenset(
+        {
+            "created",
+            "modified",
+            "deleted",
+            "moved",
+            "telemetry_alert",
+            "telemetry_recovery",
+            "voice_utterance",
+            "voice_meeting_detected",
+            "presence_away",
+            "presence_returned",
+            "motion_approach",
+            "glasses_scene",
+        }
+    ),
     "git_event": frozenset({"branch_switched", "head_updated"}),
-    "backend": frozenset({"watchdog", "polling"}),
+    "backend": frozenset(
+        {"watchdog", "polling", "psutil", "win32_ctypes", "procfs", "sounddevice", "opencv", "replay"}
+    ),
+    "modality": frozenset({"text", "host_device", "audio", "vision"}),
+    "hardware_kind": frozenset({"host_pc", "microphone", "camera", "smart_glasses"}),
+    "presence_state": frozenset({"present", "away", "approached"}),
 }
 _SAFE_BOOL_OR_INT_KEYS: frozenset[str] = frozenset(
     {
@@ -77,16 +108,44 @@ _SAFE_BOOL_OR_INT_KEYS: frozenset[str] = frozenset(
         "debounced",
         "redacted",
         "redaction_count",
+        "ac_plugged",
+        "speech_duration_ms",
+        "process_count",
+        "ram_available_mb",
     }
+)
+_SAFE_FLOAT_KEYS: frozenset[str] = frozenset(
+    {"cpu_percent", "ram_percent", "battery_percent", "peak_dbfs", "motion_ratio", "mean_luma"}
 )
 _SAFE_FILE_EXT_RE = re.compile(r"^(?:none|\.[A-Za-z0-9_+-]{1,12})$")
 _SAFE_ADAPTER_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 _SAFE_CHANNELS: frozenset[str] = frozenset(
-    {"desktop", "foreground", "workspace", "webhook", "local-webhook"}
+    {
+        "desktop",
+        "foreground",
+        "workspace",
+        "webhook",
+        "local-webhook",
+        "system-telemetry",
+        "mic-voice",
+        "camera-vision",
+        "smart-glasses",
+    }
 )
 _SAFE_SENDERS: frozenset[str] = frozenset(
-    {"win_focus", "workspace_watch", "git_watch", "webhook", "me", "system"}
+    {
+        "win_focus",
+        "workspace_watch",
+        "git_watch",
+        "webhook",
+        "me",
+        "system",
+        "telemetry_probe",
+        "audio_vad",
+        "camera_diff",
+        "wearable_glasses",
+    }
 )
 
 
@@ -217,6 +276,8 @@ class TraceAnonymizer:
             return isinstance(value, str) and value.strip().lower() in _VALID_ENUM_METADATA[key]
         if key in _SAFE_BOOL_OR_INT_KEYS:
             return isinstance(value, (bool, int))
+        if key in _SAFE_FLOAT_KEYS:
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
         if key == "file_ext":
             return isinstance(value, str) and bool(_SAFE_FILE_EXT_RE.match(value))
         if key == "adapter":
@@ -291,6 +352,12 @@ class TraceAnonymizer:
 
         total_redactions = 0
         was_private = bool(event.metadata.get("privacy_sensitive", False))
+        # External audio/vision hardware events default to local-only privacy pinning unless explicitly synthetic public.
+        if (
+            event.source in (EventSource.AUDIO_VOICE, EventSource.CAMERA_VISION)
+            and event.metadata.get("privacy_sensitive") is not False
+        ):
+            was_private = True
         found_sensitive = was_private
 
         clean_event_id, n_id, sens_id = self._sanitize_event_id(event)

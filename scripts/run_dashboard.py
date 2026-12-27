@@ -82,6 +82,11 @@ def main() -> None:
         help="Disable Windows foreground focus adapter in local_live mode.",
     )
     parser.add_argument(
+        "--telemetry",
+        action="store_true",
+        help="Enable live zero-dependency host CPU/RAM/battery telemetry adapter in local_live mode.",
+    )
+    parser.add_argument(
         "--record",
         action="store_true",
         help="Enable anonymized JSONL TraceRecorder in local_live mode.",
@@ -117,6 +122,7 @@ def main() -> None:
         local_base_url=args.base_url,
         local_model=args.model,
         enable_focus_adapter=not args.no_focus,
+        enable_telemetry_adapter=args.telemetry,
         watch_paths=[p.resolve() for p in (args.watch or [])],
         enable_trace_recorder=args.record,
     )

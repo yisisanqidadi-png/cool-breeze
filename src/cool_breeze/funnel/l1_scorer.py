@@ -59,6 +59,9 @@ DEFAULT_SOURCE_PRIORS: dict[EventSource, float] = {
     EventSource.CALENDAR: 0.65,
     EventSource.EMAIL: 0.60,
     EventSource.WORKSPACE: 0.55,
+    EventSource.AUDIO_VOICE: 0.55,
+    EventSource.CAMERA_VISION: 0.45,
+    EventSource.DEVICE_TELEMETRY: 0.40,
     EventSource.IM_GROUP: 0.35,
     EventSource.WEBHOOK: 0.35,
     EventSource.FOCUS_STATE: 0.20,
@@ -135,16 +138,17 @@ _FAILURE_DEGRADATION_RE = re.compile(
     r"(?:成功率|可用率|命中率|转化率|健康度)?(?:掉到|跌破)"
     r"|(?:成功率|可用率|吞吐)(?:下降|骤降)"
     r"|报错|异常|超时|延迟飙升|飙升|内存溢出|溢出|耗尽|打满"
+    r"|低电量|电量低于|过热|温度过高|有人靠近|访客敲门"
     r"|宕机|故障|崩溃|重试失败|失败|回滚|阻塞|不可用|死锁"
     r"|\b(?:error\s+rate|latency\s+spike|timeout(?:s)?|crash(?:ed|ing)?"
     r"|outage(?:s)?|rollback|degrad(?:ed|ation)|401|403|5\d\d|5xx|fail(?:ed|ure|ing)"
-    r"|exhausted|deadlock|oom|blocked)\b",
+    r"|exhausted|deadlock|oom|blocked|low\s+battery|overheat(?:ing)?|thermal)\b",
     re.IGNORECASE,
 )
 
 _SCOPE_SERVICE_RE = re.compile(
-    r"成功率|可用率|错误率|延迟|连接池|内存|接口|服务|网关|数据库|订单|支付|回调|集群"
-    r"|\b(?:api|service|gateway|database|db|pool|callback|checkout|payment|cluster|node)\b",
+    r"成功率|可用率|错误率|延迟|连接池|内存|接口|服务|网关|数据库|订单|支付|回调|集群|电量|温度|磁盘|摄像头|麦克风|工位"
+    r"|\b(?:api|service|gateway|database|db|pool|callback|checkout|payment|cluster|node|cpu|ram|battery|gpu|disk)\b",
     re.IGNORECASE,
 )
 

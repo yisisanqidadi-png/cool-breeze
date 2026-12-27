@@ -299,12 +299,15 @@
         </section>
 
         <section class="card">
-          <div class="sec-title"><span>🧪 一键实时信号注入（现场压测漏斗与抢占）</span></div>
+          <div class="sec-title"><span>🧪 一键实时多模态信号注入（文本 + 本机遥测 + 语音 + 视觉）</span></div>
           <div class="row" style="gap: 7px;">
             <button onclick="injectPreset('noise_burst')">+15 水群噪声风暴</button>
             <button onclick="injectPreset('subtle_urgent')" style="border-color:var(--p2)">+隐蔽急事（无关键词）</button>
             <button onclick="injectPreset('explicit_outage')" style="border-color:var(--p1)">+P0 生产宕机告警</button>
             <button onclick="injectPreset('routine_work')">+噪声审批机器人（可连点2次降权）</button>
+            <button onclick="injectPreset('telemetry_spike')" style="border-color:var(--p1)">📡 本机遥测过载</button>
+            <button onclick="injectPreset('voice_urgent')" style="border-color:var(--p0)">🎙️ 麦克风语音急事</button>
+            <button onclick="injectPreset('glasses_vision')" style="border-color:var(--p2)">🕶️ 智能眼镜视觉</button>
           </div>
         </section>
 
