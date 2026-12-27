@@ -9,7 +9,7 @@ import math
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 import yaml
@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from cool_breeze.core.bus import EventBus
 from cool_breeze.core.clock import Clock, ManualClock
 from cool_breeze.core.memory_types import DeferredAlert, PreferenceSignal
+from cool_breeze.core.rules import DynamicRuleStore
 from cool_breeze.core.schemas import (
     EventEpisode,
     EventSource,
@@ -326,6 +327,7 @@ class CoolBreezeRuntime:
         self.memory_store: MemoryStore | None = None
         self.working_memory: WorkingMemory | None = None
         self.preference_engine: PreferenceEngine | None = None
+        self.rule_store: DynamicRuleStore = DynamicRuleStore(store=None, clock=clock)
         self.l1_scorer: L1Scorer | None = None
         self.l2_decider: L2Decider | None = None
 
@@ -341,10 +343,12 @@ class CoolBreezeRuntime:
                 config=preference_config,
                 clock=clock,
             )
+            self.rule_store = DynamicRuleStore(store=self.memory_store, clock=clock)
             self.l1_scorer = L1Scorer(
                 config=l1_config,
                 working_memory=self.working_memory,
                 preference_engine=self.preference_engine,
+                rule_store=self.rule_store,
             )
             self.l2_decider = L2Decider(
                 pool=self.pool,
@@ -378,6 +382,7 @@ class CoolBreezeRuntime:
                 if self.l1_scorer is not None
                 else None
             ),
+            rule_store=self.rule_store,
         )
 
         self._on_result = on_result
@@ -631,22 +636,38 @@ class CoolBreezeRuntime:
             raise RuntimeError(f"Runtime is not accepting events (state={self._state.value})")
         await self.bus.publish(event)
 
-    async def submit_foreground(self, content: str, request_id: str | None = None) -> LLMResult:
+    async def submit_foreground(
+        self,
+        content: str,
+        request_id: str | None = None,
+        *,
+        system_prompt: str | None = None,
+        user_prompt: str | None = None,
+        max_tokens: int = 192,
+        temperature: float = 0.2,
+        metadata: dict[str, Any] | None = None,
+    ) -> LLMResult:
         """Submit a P0 interactive foreground query tracked under runtime lifecycle."""
         if self._state != RuntimeLifecycleState.RUNNING:
             raise RuntimeError(
                 f"Runtime is not accepting foreground queries (state={self._state.value})"
             )
         now_ms = self.clock.now_ms()
+        req_meta: dict[str, Any] = {"semantic_mode": "foreground", "sim_output_tokens": 48}
+        if metadata:
+            req_meta.update(metadata)
         req = LLMRequest(
             request_id=request_id or f"fg-{now_ms}",
             priority=Priority.P0_FOREGROUND,
-            system_prompt=FOREGROUND_SYSTEM_PROMPT,
-            user_prompt=_format_foreground_prompt(content),
-            max_tokens=192,
+            system_prompt=system_prompt if system_prompt is not None else FOREGROUND_SYSTEM_PROMPT,
+            user_prompt=(
+                user_prompt if user_prompt is not None else _format_foreground_prompt(content)
+            ),
+            max_tokens=max_tokens,
+            temperature=temperature,
             source=EventSource.FOREGROUND_CHAT,
             channel_id="foreground",
-            metadata={"semantic_mode": "foreground", "sim_output_tokens": 48},
+            metadata=req_meta,
         )
         task: asyncio.Task[LLMResult] = asyncio.create_task(
             self.pool.submit(req),

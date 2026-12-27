@@ -281,18 +281,19 @@
       <div class="col">
         <section class="card">
           <div class="sec-title">
-            <span>💬 前台 P0 实时对话（后台满载时插话立即抢占槽位）</span>
+            <span>💬 前台 P0 实时对话 &amp; 自然语言动态定制规则（立即抢占槽位）</span>
           </div>
           <div class="row" style="margin-bottom: 8px; gap: 6px;">
-            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('帮我总结一下刚才的告警')">⚡ 总结告警</button>
-            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('今天下午有哪些会议冲突？')">📅 会议冲突</button>
-            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('现在最紧急需要我先处理哪件事？')">🎯 优先级建议</button>
+            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('你现在收集到多少信息了？')">📊 实时态势</button>
+            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('把 #dev-watercooler 静默 60 分钟，但只要提到支付网关或者老板找我就立刻打断提醒')">🎛️ 静默频道+关注急事</button>
+            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('查看当前规则')">📋 查规则</button>
+            <button style="font-size:12px;padding:4px 8px" onclick="quickChat('撤销刚才的规则')">↩ 撤销规则</button>
           </div>
           <div id="chat-list" class="chat-list">
-            <div class="empty">点击上方快捷提问或在下方输入，直接触发 P0 最高优先级流式抢占。</div>
+            <div class="empty">点击上方快捷提问或在下方输入问题 / 自然语言规则（如“静默 #dev-ci 但关注支付网关”），立即触发 P0 流式抢占并即时生效。</div>
           </div>
           <form class="chat-form" onsubmit="sendChat(event)">
-            <input id="chat-input" type="text" placeholder="输入前台 P0 问题，按回车立即插队抢占..." autocomplete="off" />
+            <input id="chat-input" type="text" placeholder="提问或自然语言定制规则（例：静默 #dev-ci 1小时，但提到支付网关立刻提醒）..." autocomplete="off" />
             <button id="chat-send-btn" type="submit" class="primary">发送 P0</button>
           </form>
         </section>
@@ -317,6 +318,16 @@
 
       <!-- Right: Suppressed Topics + Deferred Digest Queue + L2 Decisions w/ Closed-Loop Feedback -->
       <div class="col">
+        <section class="card">
+          <div class="sec-title">
+            <span>🎛️ Chat 动态定制规则（即时下沉 L0/L1，含急事安全底线）</span>
+            <button id="btn-undo-rule" style="font-size:12px;padding:3px 8px" onclick="undoRule()" disabled>↩ 撤销上一步</button>
+          </div>
+          <div id="rules-box" class="row" style="gap:6px;">
+            <div class="empty">暂无自定义规则。可在左侧 P0 对话框用自然语言随时添加或撤销。</div>
+          </div>
+        </section>
+
         <section class="card">
           <div class="sec-title">
             <span>📬 专注态延后队列 &amp; 🔇 L1 自动静默主题</span>
@@ -350,6 +361,8 @@
       deferred_alerts: [],
       delivered_digests: [],
       suppressed_topics: [],
+      dynamic_rules: [],
+      rule_undo_available: false,
       chat_messages: [],
       activity_log: [],
       renderedRects: [],
@@ -417,6 +430,28 @@
         await apiPost("/api/feedback", { episode_id, kind });
       } catch (e) {
         alert("反馈失败: " + e.message);
+      }
+    }
+    async function removeRule(rule_id) {
+      try {
+        const resp = await fetch(`/api/rules/${encodeURIComponent(rule_id)}`, { method: "DELETE" });
+        if (!resp.ok) throw new Error(resp.statusText);
+        const data = await resp.json();
+        state.dynamic_rules = data.rules || [];
+        state.rule_undo_available = !!data.undo_available;
+        renderRules();
+      } catch (e) {
+        alert("移除规则失败: " + e.message);
+      }
+    }
+    async function undoRule() {
+      try {
+        const data = await apiPost("/api/rules/undo", {});
+        state.dynamic_rules = data.rules || [];
+        state.rule_undo_available = !!data.undo_available;
+        renderRules();
+      } catch (e) {
+        alert("撤销规则失败: " + e.message);
       }
     }
     function quickChat(text) {
@@ -506,7 +541,7 @@
       document.getElementById("fs-raw").textContent = raw > 0 ? `虚拟时钟 ${(m.now_ms/1000).toFixed(1)}s` : "等待事件流入 EventBus";
       document.getElementById("f-l0").textContent = l0Out;
       document.getElementById("fb-l0").style.width = Math.min(100, (l0Out / denom) * 100) + "%";
-      document.getElementById("fs-l0").textContent = `去噪 ${f.l0_dropped_noise||0} · 去重 ${f.l0_dropped_duplicates||0}`;
+      document.getElementById("fs-l0").textContent = `去噪 ${f.l0_dropped_noise||0} · 去重 ${f.l0_dropped_duplicates||0} · 规则拦 ${f.l0_dropped_by_rule||0}`;
 
       document.getElementById("f-l1").textContent = l1Out;
       document.getElementById("fb-l1").style.width = Math.min(100, (l1Out / denom) * 100) + "%";
@@ -517,16 +552,35 @@
       document.getElementById("fs-l2").textContent = `打断 ${f.l2_interrupt||0} · 延后 ${f.l2_defer||0} · 静默 ${f.l2_silent||0}`;
     }
 
+    function renderRules() {
+      const box = document.getElementById("rules-box");
+      const btn = document.getElementById("btn-undo-rule");
+      if (btn) btn.disabled = !state.rule_undo_available;
+      if (!state.dynamic_rules.length) {
+        box.innerHTML = `<div class="empty">暂无自定义规则。可在左侧 P0 对话框用自然语言随时添加或撤销。</div>`;
+        return;
+      }
+      box.innerHTML = state.dynamic_rules.map((r) => {
+        const cls = (r.kind === "watch_keyword" || r.kind === "add_vip") ? "live" : (r.force_mute ? "danger" : "warn");
+        return `<span class="badge ${cls}" style="gap:6px">${esc(r.description)}<button style="padding:0 5px;font-size:11px;border:none;background:transparent;color:inherit" onclick="removeRule('${esc(r.rule_id)}')" title="移除此规则">×</button></span>`;
+      }).join("");
+    }
+
     function renderChat() {
       const box = document.getElementById("chat-list");
       if (!state.chat_messages.length) {
-        box.innerHTML = `<div class="empty">点击上方快捷提问或在下方输入，直接触发 P0 最高优先级流式抢占。</div>`;
+        box.innerHTML = `<div class="empty">点击上方快捷提问或在下方输入问题 / 自然语言规则，立即触发 P0 最高优先级流式抢占。</div>`;
         return;
       }
-      box.innerHTML = state.chat_messages.slice(-25).reverse().map((c) => `
+      box.innerHTML = state.chat_messages.slice(-25).reverse().map((c) => {
+        const rcpt = c.rule_receipt
+          ? `<div style="margin-top:5px;padding:4px 8px;border-radius:6px;background:var(--surface);border:1px solid var(--border);font-size:11px;color:var(--accent)">🎛️ ${esc(c.rule_receipt)}</div>`
+          : "";
+        return `
         <div class="chat-item">
           <div class="chat-q">Q: ${esc(c.query)}</div>
           <div>${esc(c.reply)}</div>
+          ${rcpt}
           <div class="chat-meta">
             <span>Queue Wait: <strong>${fmtMs(c.queue_wait_ms)}</strong></span>
             <span>TTFT: ${fmtMs(c.ttft_ms)}</span>
@@ -534,7 +588,8 @@
             <span>${c.origin === "interactive" ? "手动插话" : "轨迹 P0"}</span>
           </div>
         </div>
-      `).join("");
+      `;
+      }).join("");
     }
 
     function renderDeferredAndSuppressed() {
@@ -786,6 +841,8 @@
       state.deferred_alerts = snap.deferred_alerts || [];
       state.delivered_digests = snap.delivered_digests || [];
       state.suppressed_topics = snap.suppressed_topics || [];
+      state.dynamic_rules = snap.dynamic_rules || [];
+      state.rule_undo_available = !!snap.rule_undo_available;
       state.chat_messages = snap.chat_messages || [];
       state.activity_log = snap.activity_log || [];
       // Synchronize replay controls from server's effective configuration
@@ -802,6 +859,7 @@
       }
       renderScenarios();
       renderMetrics();
+      renderRules();
       renderChat();
       renderDeferredAndSuppressed();
       renderDecisions();
@@ -883,6 +941,10 @@
           renderDecisions();
           renderDeferredAndSuppressed();
           renderMetrics();
+        } else if (t === "rules_updated") {
+          state.dynamic_rules = d.rules || [];
+          state.rule_undo_available = !!d.undo_available;
+          renderRules();
         } else if (t === "activity") {
           state.activity_log.push(d);
           if (state.activity_log.length > 160) state.activity_log.shift();

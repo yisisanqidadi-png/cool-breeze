@@ -43,6 +43,16 @@ from cool_breeze.core.schemas import (
 )
 
 if TYPE_CHECKING:
+    from cool_breeze.core.rules import (
+        DynamicRule,
+        DynamicRuleStore,
+        RuleAction,
+        RuleActionType,
+        RuleExecutionResult,
+        RuleKind,
+        extract_llm_rule_actions,
+        parse_chat_rule_actions,
+    )
     from cool_breeze.core.runtime import (
         CoolBreezeRuntime,
         ReplayConfig,
@@ -64,6 +74,18 @@ _LAZY_RUNTIME_EXPORTS = frozenset(
         "run_replay_benchmark",
     }
 )
+_LAZY_RULES_EXPORTS = frozenset(
+    {
+        "DynamicRule",
+        "DynamicRuleStore",
+        "RuleAction",
+        "RuleActionType",
+        "RuleExecutionResult",
+        "RuleKind",
+        "extract_llm_rule_actions",
+        "parse_chat_rule_actions",
+    }
+)
 
 
 def __getattr__(name: str) -> Any:
@@ -71,6 +93,10 @@ def __getattr__(name: str) -> Any:
         from cool_breeze.core import runtime
 
         return getattr(runtime, name)
+    if name in _LAZY_RULES_EXPORTS:
+        from cool_breeze.core import rules
+
+        return getattr(rules, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -81,6 +107,8 @@ __all__ = [
     "CooldownResult",
     "DecisionRecord",
     "DeferredAlert",
+    "DynamicRule",
+    "DynamicRuleStore",
     "EventBus",
     "EventBusStats",
     "EventEpisode",
@@ -100,6 +128,10 @@ __all__ = [
     "ReminderAction",
     "ReplayConfig",
     "ReplaySummary",
+    "RuleAction",
+    "RuleActionType",
+    "RuleExecutionResult",
+    "RuleKind",
     "ScaledClock",
     "SlotEvent",
     "SlotEventKind",
@@ -107,7 +139,9 @@ __all__ = [
     "UserFeedback",
     "WorkingMemoryProtocol",
     "build_llm_request_for_episode",
+    "extract_llm_rule_actions",
     "load_jsonl_events",
     "load_replay_config",
+    "parse_chat_rule_actions",
     "run_replay_benchmark",
 ]

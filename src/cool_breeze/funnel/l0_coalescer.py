@@ -8,13 +8,16 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, computed_field
 
 from cool_breeze.core.bus import BackpressurePolicy, EventBus
 from cool_breeze.core.clock import Clock, RealClock
 from cool_breeze.core.schemas import EventEpisode, EventSource, FocusState, Priority, RawEvent
+
+if TYPE_CHECKING:
+    from cool_breeze.core.rules import DynamicRuleStore
 
 DEFAULT_URGENT_KEYWORDS: list[str] = [
     "@我",
@@ -92,6 +95,7 @@ class L0Stats(BaseModel):
     total_in: int = 0
     dropped_noise: int = 0
     dropped_duplicates: int = 0
+    dropped_by_rule: int = 0
     focus_updates: int = 0
     episodes_emitted: int = 0
     fast_tracked_episodes: int = 0
@@ -205,11 +209,13 @@ class L0Coalescer:
         clock: Clock | None = None,
         on_focus_change: Callable[[FocusState, RawEvent], None] | None = None,
         early_urgent_check: Callable[[RawEvent], bool] | None = None,
+        rule_store: DynamicRuleStore | None = None,
     ) -> None:
         self._config = config or L0Config()
         self._clock: Clock = clock or RealClock()
         self._on_focus_change = on_focus_change
         self._early_urgent_check = early_urgent_check
+        self._rule_store = rule_store
 
         self._compiled_noise: list[re.Pattern[str]] = [
             re.compile(pattern, re.IGNORECASE) for pattern in self._config.noise_patterns
@@ -455,9 +461,32 @@ class L0Coalescer:
                 self._on_focus_change(new_state, event)
             return []
 
-        # 3. Evaluate urgency BEFORE noise filtering and deduplication so urgency upgrades
-        #    and urgent keywords are never suppressed by noise rules or prior non-urgent duplicates.
-        urgent_reason = self._urgent_reason(event)
+        # 3. Evaluate urgency & dynamic user rules BEFORE noise filtering and deduplication so
+        #    urgency upgrades and watch/VIP rules are never suppressed by noise or prior dupes.
+        hard_urgent_reason = self._urgent_reason(event)
+        dynamic_boost_reason = (
+            self._rule_store.match_boost(event, now_ms=event.timestamp_ms)
+            if self._rule_store is not None
+            else None
+        )
+        if self._rule_store is not None:
+            mute_rule = self._rule_store.match_mute(
+                event,
+                is_critical_urgent=(hard_urgent_reason is not None),
+                is_boosted=(dynamic_boost_reason is not None),
+                now_ms=event.timestamp_ms,
+            )
+            if mute_rule is not None:
+                subtle_critical = (
+                    not mute_rule.force_mute
+                    and self._early_urgent_check is not None
+                    and self._early_urgent_check(event)
+                )
+                if not subtle_critical:
+                    self._stats.dropped_by_rule += 1
+                    return []
+
+        urgent_reason = hard_urgent_reason or dynamic_boost_reason
         is_urgent = urgent_reason is not None
 
         # 4. Noise filter (bypassed for any urgent event).

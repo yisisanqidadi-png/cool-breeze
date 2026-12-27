@@ -315,6 +315,44 @@ class WorkingMemory:
         hits.sort(key=lambda hit: (-hit.relevance_score, -hit.timestamp_ms, hit.episode_id))
         return hits[:limit]
 
+    def recent_episodes(
+        self,
+        *,
+        limit: int = 5,
+        now_ms: int | None = None,
+        min_urgency: int = 1,
+    ) -> list[MemoryHit]:
+        """Return the most recent episodes still inside the working window."""
+        if limit <= 0:
+            return []
+        now = self.clock.now_ms() if now_ms is None else now_ms
+        window = self.config.working_window_ms
+        rows = self.store.connection.execute(
+            """SELECT * FROM working_episodes
+               WHERE timestamp_ms BETWEEN ? AND ? AND urgency >= ?
+               ORDER BY timestamp_ms DESC, rowid DESC
+               LIMIT ?""",
+            (now - window, now, min_urgency, limit),
+        ).fetchall()
+        hits: list[MemoryHit] = []
+        for row in rows:
+            stored = json.loads(row["entities_json"])
+            hits.append(
+                MemoryHit(
+                    episode_id=row["episode_id"],
+                    source=row["source"],
+                    channel_id=row["channel_id"],
+                    timestamp_ms=row["timestamp_ms"],
+                    summary=row["summary"],
+                    entities=stored,
+                    urgency=row["urgency"],
+                    relevance_score=1.0,
+                    is_cross_source=False,
+                    privacy_sensitive=bool(row["privacy_sensitive"]),
+                )
+            )
+        return hits
+
     def check_cooldown(
         self,
         topic_fingerprint: str,

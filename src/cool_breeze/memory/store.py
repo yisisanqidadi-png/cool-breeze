@@ -87,6 +87,19 @@ CREATE TABLE IF NOT EXISTS deferred_alerts (
 );
 CREATE INDEX IF NOT EXISTS pending_alerts_time
     ON deferred_alerts(deferred_at_ms) WHERE flushed = 0;
+
+CREATE TABLE IF NOT EXISTS dynamic_rules (
+    rule_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    source TEXT,
+    force_mute INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    expires_at_ms INTEGER,
+    active INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS dynamic_rules_active ON dynamic_rules(active, kind);
 """
 
 # Use the base rowid so replacements and bulk pruning never scan the FTS index by ID.

@@ -48,12 +48,17 @@ from cool_breeze.core import (
     RawEvent,
     RealClock,
     ReplayConfig,
+    RuleAction,
+    RuleActionType,
+    RuleExecutionResult,
     ScaledClock,
     SlotEvent,
     SlotEventKind,
     UserFeedback,
+    extract_llm_rule_actions,
     load_jsonl_events,
     load_replay_config,
+    parse_chat_rule_actions,
 )
 from cool_breeze.eval import (
     DEFAULT_SCENARIOS,
@@ -78,6 +83,32 @@ _MAX_CHAT_MESSAGES = 80
 _MAX_ACTIVITY_LOG = 160
 _MAX_P0_SAMPLES = 200
 _MAX_DELIVERED_DIGESTS = 50
+_MAX_RECENT_OBSERVATIONS = 24
+_MAX_P0_CONTEXT_CHARS = 1800
+
+INTERACTIVE_P0_SYSTEM_PROMPT = (
+    "你是 Cool Breeze（清风），运行在用户本地电脑上的冷静、克制、诚实的个人信号总督。\n"
+    "硬性准则：\n"
+    "1. 只依据下方 [LIVE SYSTEM STATE] 提供的真实数据与记忆作答，绝不编造不存在的告警、会议或事件；没有的信息直接说明。\n"
+    "2. 你仅有只读信息观测与过滤规则管理权限，绝不承诺帮你打开文件、操控桌面图标、操作其他软件或直接查看屏幕画面。\n"
+    "3. 用简洁、清晰的中文直接回答，避免堆砌表情符号和废话寒暄。\n"
+    "4. 若 [LIVE SYSTEM STATE] 中尚无 [RECENT RULE RECEIPT]，且用户本次明确要求调整/屏蔽/关注/设置VIP/切换专注态/查看或撤销过滤规则，"
+    "请在正常中文回复末尾附一段严格 JSON 块（仅支持白名单 action: add_rule/remove_rule/undo_last/clear_rules/list_rules/set_focus；"
+    "rule_kind: mute_channel/mute_source/mute_topic/watch_keyword/add_vip）：\n"
+    "[RULE_ACTIONS]\n"
+    '[{"action":"add_rule","rule_kind":"mute_topic","target":"关键词","ttl_minutes":60,"force_mute":false}]\n'
+    "[/RULE_ACTIONS]\n"
+    "普通问答或已包含 [RECENT RULE RECEIPT] 时，禁止输出 [RULE_ACTIONS] 块。"
+)
+
+
+def _sanitize_p0_snippet(text: str, limit: int = 120) -> str:
+    """Collapse whitespace and escape delimiter brackets in untrusted observed text."""
+    cleaned = " ".join(str(text or "").split())
+    cleaned = cleaned.replace("[", "(").replace("]", ")")
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: max(1, limit - 1)].rstrip() + "…"
 _MAX_RUNTIME_HISTORY = 200
 _WS_CLIENT_QUEUE_MAX = 256
 
@@ -195,9 +226,10 @@ class DashboardController:
         self._deferred_alerts: list[dict[str, Any]] = []
         self._delivered_digests: deque[dict[str, Any]] = deque(maxlen=_MAX_DELIVERED_DIGESTS)
         self._suppressed_topics: dict[str, dict[str, Any]] = {}
+        self._recent_observations: deque[dict[str, Any]] = deque(maxlen=_MAX_RECENT_OBSERVATIONS)
         self._raw_events_in: int = 0
         self._focus_state: FocusState = FocusState.IDLE
-        self._last_l0_counters: tuple[int, int, int] = (0, 0, 0)
+        self._last_l0_counters: tuple[int, int, int, int] = (0, 0, 0, 0)
 
         # WebSocket subscribers (drop-oldest bounded queues so slow tabs never block runtime)
         self._ws_queues: set[asyncio.Queue[dict[str, Any]]] = set()
@@ -242,6 +274,7 @@ class DashboardController:
         self._deferred_alerts.clear()
         self._delivered_digests.clear()
         self._suppressed_topics.clear()
+        self._recent_observations.clear()
         self._replay_feedback_hooks.clear()
         self._pending_deferred_hooks.clear()
         self._raw_events_in = 0
@@ -249,7 +282,7 @@ class DashboardController:
         self._replay_published_events = 0
         self._focus_state = FocusState.IDLE
         self._span_seq = 0
-        self._last_l0_counters = (0, 0, 0)
+        self._last_l0_counters = (0, 0, 0, 0)
 
     def _hydrate_persisted_live_memory(self) -> None:
         """Restore persisted suppressed topics & pending deferred alerts from SQLite on startup."""
@@ -514,6 +547,26 @@ class DashboardController:
         self._metrics_dirty = True
 
     def _on_l1_eval(self, ev: L1Evaluation) -> None:
+        raw_line = (
+            ev.episode.merged_text.splitlines()[0]
+            if ev.episode.merged_text.strip()
+            else "(empty)"
+        )
+        status = (
+            f"dropped:{ev.dropped_reason or 'low_score'}"
+            if not ev.should_escalate
+            else ("promoted_p1" if ev.promoted else "passed_l2")
+        )
+        self._recent_observations.append(
+            {
+                "ts_ms": self._rel_ms(ev.episode.window_end_ms),
+                "source": ev.episode.source.value,
+                "channel_id": ev.episode.channel_id,
+                "status": status,
+                "score": round(ev.score, 2),
+                "preview": _sanitize_p0_snippet(raw_line, 96),
+            }
+        )
         if not ev.should_escalate:
             reason = ev.dropped_reason or "low_score"
             if reason == "auto_suppressed":
@@ -522,11 +575,17 @@ class DashboardController:
                     f"🔇 L1 自动静默拦截 ({ev.episode.source.value}:{ev.episode.channel_id})",
                     f"0 Token · topic={ev.topic_key}",
                 )
+            elif reason == "dynamic_rule_muted":
+                self._push_activity(
+                    "rule_mute",
+                    f"🎛️ 动态规则静默拦截 ({ev.episode.source.value}:{ev.episode.channel_id})",
+                    f"0 Token · {_sanitize_p0_snippet(raw_line, 70)}",
+                )
         elif ev.promoted:
             self._push_activity(
                 "l1_promote",
                 f"🚀 L1 隐蔽急事提权 P1 ({ev.score:.2f} · {ev.scoring_ms:.2f}ms)",
-                ev.episode.merged_text.splitlines()[0][:90],
+                raw_line[:90],
             )
         self._metrics_dirty = True
 
@@ -732,6 +791,7 @@ class DashboardController:
                 "raw_events": raw_total,
                 "l0_dropped_noise": l0.dropped_noise if l0 is not None else 0,
                 "l0_dropped_duplicates": l0.dropped_duplicates if l0 is not None else 0,
+                "l0_dropped_by_rule": l0.dropped_by_rule if l0 is not None else 0,
                 "l0_episodes_emitted": l0.episodes_emitted if l0 is not None else 0,
                 "l1_scored": l1.total_in if l1 is not None else 0,
                 "l1_dropped_low_score": l1.dropped_low_score if l1 is not None else 0,
@@ -765,8 +825,28 @@ class DashboardController:
             "ws_clients": len(self._ws_queues),
         }
 
+    def _serialize_active_rules(self) -> list[dict[str, Any]]:
+        rt = self._runtime
+        if rt is None:
+            return []
+        rules = rt.rule_store.list_active(now_ms=rt.clock.now_ms())
+        return [
+            {
+                "rule_id": r.rule_id,
+                "kind": r.kind.value,
+                "target": r.target,
+                "source": r.source.value if r.source is not None else None,
+                "force_mute": r.force_mute,
+                "created_at_ms": r.created_at_ms,
+                "expires_at_ms": r.expires_at_ms,
+                "description": r.describe_zh(),
+            }
+            for r in rules
+        ]
+
     def snapshot(self) -> dict[str, Any]:
         """Return complete dashboard state snapshot for REST /api/state and initial WS sync."""
+        rt = self._runtime
         return {
             "metrics": self._build_metrics_snapshot(),
             "scenarios": self.list_scenarios(),
@@ -775,6 +855,8 @@ class DashboardController:
             "deferred_alerts": list(self._deferred_alerts),
             "delivered_digests": list(self._delivered_digests),
             "suppressed_topics": list(self._suppressed_topics.values()),
+            "dynamic_rules": self._serialize_active_rules(),
+            "rule_undo_available": rt.rule_store.undo_available if rt is not None else False,
             "chat_messages": list(self._chat_messages),
             "activity_log": list(self._activity_log),
         }
@@ -785,7 +867,12 @@ class DashboardController:
             rt = self._runtime
             if rt is not None:
                 l0 = rt.coalescer.stats
-                cur_l0 = (l0.total_in, l0.dropped_noise, l0.dropped_duplicates)
+                cur_l0 = (
+                    l0.total_in,
+                    l0.dropped_noise,
+                    l0.dropped_duplicates,
+                    l0.dropped_by_rule,
+                )
                 if cur_l0 != self._last_l0_counters:
                     self._last_l0_counters = cur_l0
                     self._metrics_dirty = True
@@ -1086,8 +1173,223 @@ class DashboardController:
             self._broadcast("metrics", metrics)
             return metrics
 
+    def list_rules(self) -> dict[str, Any]:
+        """Return active dynamic customization rules and undo state."""
+        rt = self._runtime
+        return {
+            "rules": self._serialize_active_rules(),
+            "undo_available": rt.rule_store.undo_available if rt is not None else False,
+        }
+
+    async def _execute_rule_actions(
+        self,
+        actions: list[RuleAction],
+        *,
+        origin: str = "chat",
+    ) -> RuleExecutionResult:
+        rt = self._runtime
+        if rt is None:
+            raise RuntimeError("Runtime is not active")
+        result = rt.rule_store.apply_actions(actions, now_ms=rt.clock.now_ms())
+        if result.focus_changed_to is not None:
+            await self.set_focus_state(
+                result.focus_changed_to,
+                note=f"Chat 动态规则切换 ({origin})",
+            )
+        if result.changed_rule_ids or result.focus_changed_to is not None:
+            payload = self.list_rules()
+            self._broadcast("rules_updated", payload)
+            self._push_activity(
+                "rule",
+                f"🎛️ 动态规则更新 ({origin})",
+                _sanitize_p0_snippet(result.summary_text, 110),
+            )
+            self._metrics_dirty = True
+        return result
+
+    async def apply_rule_action(self, action: RuleAction) -> dict[str, Any]:
+        """Apply one schema-validated `RuleAction` via REST API."""
+        res = await self._execute_rule_actions([action], origin="api")
+        return {
+            "summary": res.summary_text,
+            "changed_rule_ids": res.changed_rule_ids,
+            "focus_changed_to": (
+                res.focus_changed_to.value if res.focus_changed_to is not None else None
+            ),
+            **self.list_rules(),
+        }
+
+    async def remove_rule(self, rule_id: str) -> dict[str, Any]:
+        """Deactivate a dynamic rule by ID (undoable)."""
+        res = await self._execute_rule_actions(
+            [RuleAction(action=RuleActionType.REMOVE_RULE, rule_id=rule_id)],
+            origin="api_delete",
+        )
+        return {
+            "summary": res.summary_text,
+            "changed_rule_ids": res.changed_rule_ids,
+            **self.list_rules(),
+        }
+
+    async def undo_rules(self) -> dict[str, Any]:
+        """Undo the most recent dynamic rule change."""
+        res = await self._execute_rule_actions(
+            [RuleAction(action=RuleActionType.UNDO_LAST)],
+            origin="api_undo",
+        )
+        return {
+            "summary": res.summary_text,
+            "changed_rule_ids": res.changed_rule_ids,
+            **self.list_rules(),
+        }
+
+    def _build_grounded_p0_prompt(
+        self,
+        query: str,
+        *,
+        req_id: str,
+        rule_receipt: str = "",
+    ) -> tuple[str, str]:
+        """Build bounded live-state context for interactive P0 chat + factual sim fallback."""
+        rt = self._runtime
+        assert rt is not None
+        now_ms = rt.clock.now_ms()
+        metrics = self._build_metrics_snapshot()
+        f = metrics["funnel"]
+        sc = metrics["scheduler"]
+        active_rules = self._serialize_active_rules()
+
+        lines: list[str] = [
+            "[LIVE SYSTEM STATE]",
+            f"运行模式: {self._config.mode} | 当前专注态: {self._focus_state.value}",
+            (
+                f"漏斗统计: Raw输入={f['raw_events']} | L0去噪={f['l0_dropped_noise']} "
+                f"去重={f['l0_dropped_duplicates']} 规则拦截={f['l0_dropped_by_rule']} "
+                f"输出包={f['l0_episodes_emitted']} | L1低分弃={f['l1_dropped_low_score']} "
+                f"静默弃={f['l1_dropped_suppressed']} 提权P1={f['l1_promoted_urgent']} | "
+                f"L2评估={f['l2_evaluated']} (打断={f['l2_interrupt']} 延后={f['l2_defer']} 静默={f['l2_silent']})"
+            ),
+            (
+                f"调度状态: 活跃槽位={sc['active_slots']} 队列深度={sc['queue_depth']} "
+                f"协作抢占={sc['preempted']}次 待冲刷延后={f['deferred_pending']}条"
+            ),
+        ]
+
+        if active_rules:
+            rule_desc = "; ".join(
+                _sanitize_p0_snippet(r["description"], 64) for r in active_rules[-6:]
+            )
+            lines.append(f"当前动态规则({len(active_rules)}条): {rule_desc}")
+        else:
+            lines.append("当前动态规则(0条): 无")
+
+        if self._suppressed_topics:
+            sup_desc = ", ".join(
+                _sanitize_p0_snippet(f"{t['source']}:{t['channel_id']}({t['topic_key']})", 48)
+                for t in list(self._suppressed_topics.values())[-4:]
+            )
+            lines.append(f"L1自动静默主题: {sup_desc}")
+
+        if self._deferred_alerts:
+            def_desc = "; ".join(
+                _sanitize_p0_snippet(f"[u={d['urgency']}]{d['title']}:{d['summary']}", 64)
+                for d in self._deferred_alerts[-4:]
+            )
+            lines.append(f"延后待冲刷摘要({len(self._deferred_alerts)}条): {def_desc}")
+
+        # Query working memory for query-relevant hits + most recent stored episodes.
+        mem_items: list[str] = []
+        seen_ep_ids: set[str] = set()
+        if rt.working_memory is not None:
+            probe_ep = EventEpisode(
+                episode_id=f"p0-probe-{req_id}",
+                event_ids=[f"p0-{req_id}"],
+                source=EventSource.FOREGROUND_CHAT,
+                channel_id="foreground",
+                window_start_ms=now_ms,
+                window_end_ms=now_ms,
+                raw_count=1,
+                merged_text=query,
+            )
+            for hit in rt.working_memory.retrieve_related(probe_ep, now_ms=now_ms, limit=3):
+                if hit.episode_id not in seen_ep_ids:
+                    seen_ep_ids.add(hit.episode_id)
+                    mem_items.append(
+                        _sanitize_p0_snippet(
+                            f"{hit.source.value}:{hit.channel_id}(u={hit.urgency}) {hit.summary}",
+                            76,
+                        )
+                    )
+            for hit in rt.working_memory.recent_episodes(limit=3, now_ms=now_ms):
+                if hit.episode_id not in seen_ep_ids:
+                    seen_ep_ids.add(hit.episode_id)
+                    mem_items.append(
+                        _sanitize_p0_snippet(
+                            f"{hit.source.value}:{hit.channel_id}(u={hit.urgency}) {hit.summary}",
+                            76,
+                        )
+                    )
+        if mem_items:
+            lines.append("工作记忆摘录: " + " | ".join(mem_items[:4]))
+
+        if self._recent_observations:
+            obs_items = [
+                f"{o['source']}:{o['channel_id']}({o['status']},s={o['score']}) {o['preview']}"
+                for o in list(self._recent_observations)[-4:]
+            ]
+            lines.append("近期观测事件: " + " | ".join(obs_items))
+
+        if self._chat_messages:
+            hist_items = [
+                f"用户:{_sanitize_p0_snippet(m['query'], 42)} -> 助手:{_sanitize_p0_snippet(m['reply'], 56)}"
+                for m in list(self._chat_messages)[-3:]
+            ]
+            lines.append("近期对话历史: " + " || ".join(hist_items))
+
+        if rule_receipt:
+            lines.append(f"[RECENT RULE RECEIPT] {_sanitize_p0_snippet(rule_receipt, 240)}")
+
+        context_block = "\n".join(lines)
+        if len(context_block) > _MAX_P0_CONTEXT_CHARS:
+            context_block = context_block[: _MAX_P0_CONTEXT_CHARS - 1].rstrip() + "…"
+
+        user_prompt = f"{context_block}\n\n[USER QUERY]\n{query}"
+
+        # Concise factual reply hint used ONLY by ThrottledSimProvider in zero-GPU demo_replay mode.
+        if rule_receipt:
+            sim_hint = f"{rule_receipt} 当前专注态为 {self._focus_state.value}。"
+        else:
+            raw_n = f["raw_events"]
+            l2_n = f["l2_evaluated"]
+            def_n = f["deferred_pending"]
+            int_n = f["l2_interrupt"]
+            if "告警" in query or "紧急" in query or "优先级" in query:
+                if int_n > 0 or def_n > 0:
+                    sim_hint = (
+                        f"当前共采集 {raw_n} 条信号，L2 评估 {l2_n} 条（其中紧急打断 {int_n} 条、"
+                        f"延后摘要 {def_n} 条）。建议优先处理已触发打断的高优事项，其余延后条目可在切回 IDLE 后集中查看。"
+                    )
+                else:
+                    sim_hint = (
+                        f"当前共采集 {raw_n} 条信号，未发现未处理的紧急告警（L2 打断 0 条、延后队列为空），"
+                        f"可以放心保持 {self._focus_state.value} 状态。"
+                    )
+            elif "信息" in query or "收集" in query or "状态" in query or "统计" in query:
+                sim_hint = (
+                    f"目前共采集 {raw_n} 条事件：L0 去噪 {f['l0_dropped_noise']} 条、去重 {f['l0_dropped_duplicates']} 条、"
+                    f"动态规则拦截 {f['l0_dropped_by_rule']} 条；L1 拦截 {f['l1_dropped_low_score'] + f['l1_dropped_suppressed']} 条；"
+                    f"进入 L2 评估 {l2_n} 条，延后队列 {def_n} 条，生效动态规则 {len(active_rules)} 条。"
+                )
+            else:
+                sim_hint = (
+                    f"已收到（当前专注态 {self._focus_state.value}，累计观测 {raw_n} 条信号，"
+                    f"紧急打断 {int_n} 条，延后队列 {def_n} 条，生效自定义规则 {len(active_rules)} 条）。"
+                    "如需实时调整过滤策略，可直接说「静默 #频道」「重点关注 关键词」或「查看当前规则」。"
+                )
+        return user_prompt, sim_hint
+
     async def submit_chat(self, content: str) -> dict[str, Any]:
-        """Submit an interactive P0 foreground query that immediately preempts background work."""
+        """Submit an interactive P0 foreground query with live grounding & NL rule customization."""
         rt = self._runtime
         if rt is None:
             raise RuntimeError("Runtime is not active")
@@ -1096,7 +1398,42 @@ class DashboardController:
             raise ValueError("Chat content cannot be empty")
         req_id = f"p0-ui-{secrets.token_hex(3)}"
         self._push_activity("chat", f"💬 P0 前台提问 ({req_id})", cleaned[:90])
-        res = await rt.submit_foreground(cleaned, request_id=req_id)
+
+        # Track 1: Deterministic fast-track parser for explicit NL rule customization commands.
+        parsed_actions = parse_chat_rule_actions(cleaned)
+        rule_exec: RuleExecutionResult | None = None
+        if parsed_actions:
+            rule_exec = await self._execute_rule_actions(parsed_actions, origin="chat_nl")
+
+        rule_receipt = rule_exec.summary_text if rule_exec is not None else ""
+        grounded_prompt, sim_hint = self._build_grounded_p0_prompt(
+            cleaned,
+            req_id=req_id,
+            rule_receipt=rule_receipt,
+        )
+        res = await rt.submit_foreground(
+            cleaned,
+            request_id=req_id,
+            system_prompt=INTERACTIVE_P0_SYSTEM_PROMPT,
+            user_prompt=grounded_prompt,
+            max_tokens=256,
+            temperature=0.2,
+            metadata={
+                "raw_user_query": cleaned,
+                "grounded_reply_hint": sim_hint,
+            },
+        )
+
+        # Track 2: Parse optional `[RULE_ACTIONS]...[/RULE_ACTIONS]` emitted by Qwen3-4B in local_live.
+        visible_reply, llm_actions = extract_llm_rule_actions(res.content)
+        if not parsed_actions and llm_actions:
+            rule_exec = await self._execute_rule_actions(llm_actions, origin="chat_llm")
+            rule_receipt = rule_exec.summary_text
+        if not visible_reply and rule_receipt:
+            visible_reply = rule_receipt
+        elif rule_receipt and rule_receipt not in visible_reply and not parsed_actions:
+            visible_reply = f"{visible_reply}\n\n{rule_receipt}"
+
         self._p0_completed_total += 1
         self._p0_latencies_ms.append(res.total_latency_ms)
         entry = {
@@ -1104,7 +1441,9 @@ class DashboardController:
             "ts_ms": self._rel_ms(),
             "role": "assistant",
             "query": cleaned,
-            "reply": res.content,
+            "reply": visible_reply,
+            "rule_receipt": rule_receipt,
+            "changed_rule_ids": rule_exec.changed_rule_ids if rule_exec is not None else [],
             "queue_wait_ms": round(res.queue_wait_ms, 1),
             "ttft_ms": round(res.ttft_ms, 1),
             "total_latency_ms": round(res.total_latency_ms, 1),

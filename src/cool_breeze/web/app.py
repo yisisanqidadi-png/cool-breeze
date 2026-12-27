@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSoc
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from cool_breeze.core.rules import RuleAction
 from cool_breeze.core.schemas import EventSource, FocusState
 from cool_breeze.llm.openai_compat import ProviderHTTPError, ProviderStreamError
 from cool_breeze.web.controller import (
@@ -354,6 +355,45 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.get("/api/rules")
+    async def get_rules(request: Request, response: Response) -> dict[str, Any]:
+        ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
+        _attach_session_cookie(response, sid, is_new=is_new)
+        return ctrl.list_rules()
+
+    @app.post("/api/rules")
+    async def post_rule(
+        req: RuleAction, request: Request, response: Response
+    ) -> dict[str, Any]:
+        ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
+        _attach_session_cookie(response, sid, is_new=is_new)
+        try:
+            return await ctrl.apply_rule_action(req)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.post("/api/rules/undo")
+    async def undo_rules(request: Request, response: Response) -> dict[str, Any]:
+        ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
+        _attach_session_cookie(response, sid, is_new=is_new)
+        try:
+            return await ctrl.undo_rules()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.delete("/api/rules/{rule_id}")
+    async def delete_rule(
+        rule_id: str, request: Request, response: Response
+    ) -> dict[str, Any]:
+        ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
+        _attach_session_cookie(response, sid, is_new=is_new)
+        try:
+            return await ctrl.remove_rule(rule_id)
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 

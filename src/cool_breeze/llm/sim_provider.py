@@ -72,9 +72,14 @@ def default_decision_response(request: LLMRequest) -> str:
         or request.source == EventSource.FOREGROUND_CHAT
         or request.metadata.get("semantic_mode") == "foreground"
     ):
-        if "告警" in prompt:
+        grounded_hint = request.metadata.get("grounded_reply_hint")
+        if isinstance(grounded_hint, str) and grounded_hint.strip():
+            return grounded_hint.strip()
+        raw_query = request.metadata.get("raw_user_query")
+        query_text = raw_query if isinstance(raw_query, str) and raw_query.strip() else prompt
+        if "告警" in query_text:
             return "建议先核实告警是否影响生产服务，再联系值班同事。已确认的演练消息可以留到稍后的摘要里查看。"
-        if "会议" in prompt:
+        if "会议" in query_text:
             return "请发我今天的日程和各场会议的起止时间，我可以帮你标出冲突的时段，并建议哪些会议适合改期。"
         return "建议先处理影响线上服务或临近截止时间的事项，再集中查看其余消息。你可以把具体内容发来，我帮你逐项梳理。"
 

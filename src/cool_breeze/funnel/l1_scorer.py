@@ -16,7 +16,7 @@ import math
 import re
 import time
 from collections import Counter, deque
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
@@ -27,6 +27,9 @@ from cool_breeze.core.memory_types import (
     WorkingMemoryProtocol,
 )
 from cool_breeze.core.schemas import EventEpisode, EventSource, Priority, RawEvent
+
+if TYPE_CHECKING:
+    from cool_breeze.core.rules import DynamicRuleStore
 
 # Curated general bilingual operational/business urgency concept prototypes.
 # Kept compact and domain-general (zero dataset-specific sentence hardcoding)
@@ -481,12 +484,14 @@ class L1Scorer:
         backend: EmbeddingBackend | None = None,
         *,
         prototypes: tuple[str, ...] = DEFAULT_URGENCY_PROTOTYPES,
+        rule_store: DynamicRuleStore | None = None,
     ) -> None:
         self._config = config or L1Config()
         self._working_memory = working_memory
         self._preference_engine = preference_engine
         self._backend: EmbeddingBackend = backend or BilingualLexicalBackend()
         self._prototypes = prototypes
+        self._rule_store = rule_store
         self._novelty_windows: dict[tuple[EventSource, str], deque[str]] = {}
         self._stats = L1Stats()
 
@@ -1022,6 +1027,36 @@ class L1Scorer:
         )
         if is_early_l1_flush:
             computed_score = max(computed_score, self._config.drop_threshold)
+
+        # 2b. Apply dynamic user customization rules (safety rail: critical urgency penetrates soft mutes).
+        if self._rule_store is not None and self._config.enabled:
+            is_critical_ep = episode.fast_tracked or components.get("urgency_sim", 0.0) >= 0.75
+            mute_rule = self._rule_store.match_episode_mute(
+                active_episode,
+                is_critical_urgent=is_critical_ep,
+                now_ms=now_ms,
+            )
+            if mute_rule is not None:
+                updated_ep = active_episode.model_copy(
+                    update={"l1_score": 0.0, "priority": Priority.P3_DIGEST}
+                )
+                self._stats.dropped_suppressed += 1
+                scoring_ms = (time.perf_counter() - t0) * 1000.0
+                self._stats.total_scoring_ms += scoring_ms
+                return L1Evaluation(
+                    episode=updated_ep,
+                    should_escalate=False,
+                    dropped_reason="dynamic_rule_muted",
+                    promoted=False,
+                    score=0.0,
+                    components=components,
+                    related_hits=[],
+                    topic_key=topic_key,
+                    scoring_ms=scoring_ms,
+                )
+            boost_reason = self._rule_store.match_episode_boost(active_episode, now_ms=now_ms)
+            if boost_reason is not None:
+                computed_score = max(computed_score, max(0.85, self._config.promote_threshold))
 
         # 3. L0 hard-rule fast-tracked P1_URGENT passes straight through with cross-source hits.
         if episode.fast_tracked:
