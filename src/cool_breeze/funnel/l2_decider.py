@@ -31,11 +31,9 @@ from cool_breeze.core.schemas import (
 from cool_breeze.scheduler.preemptive_pool import PreemptivePool
 
 L2_SYSTEM_PROMPT = (
-    "You are Cool Breeze L2 triage. Output ONLY compact JSON: "
-    '{"action":"interrupt|defer_digest|silent_log","urgency":1-5,'
-    '"title":"short","summary":"concise","reasoning":"brief"}. '
-    "5=outage(interrupt), 3-4=follow-up/high(defer_digest if busy), 1-2=FYI(silent_log). "
-    "Escalate if cross-source memory correlates failures."
+    "Cool Breeze L2 triage. Reply ONLY compact JSON: "
+    '{"action":"interrupt|defer_digest|silent_log","urgency":1-5,"title":"","summary":"","reasoning":""}. '
+    "5=outage, 3-4=follow-up(defer if busy), 1-2=FYI. Escalate on cross-source failure."
 )
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
@@ -420,24 +418,22 @@ class L2Decider:
             if related_hits and self._config.max_memory_hits > 0
             else []
         )
-        # Filter out urgency=1 pure-noise entries so casual chatter never bloats L2 prompts.
-        hits = [
+        # Filter out urgency=1 pure-noise entries; cap same-source-only memory to 1 hit to stay compact.
+        filtered_hits = [
             h
             for h in raw_hits
             if h.urgency >= 2 and (h.is_cross_source or h.urgency >= 3 or h.relevance_score >= 0.35)
-        ][: self._config.max_memory_hits]
-        has_cross_source = any(hit.is_cross_source for hit in hits)
+        ]
+        has_cross_source = any(hit.is_cross_source for hit in filtered_hits)
+        effective_cap = self._config.max_memory_hits if has_cross_source else min(1, self._config.max_memory_hits)
+        hits = filtered_hits[:effective_cap]
 
         max_chars = self._config.max_context_chars
-        bounded_channel = _truncate_text(episode.channel_id, 48)
+        bounded_channel = _truncate_text(episode.channel_id, 36)
         raw_header = (
-            "[CONTEXT]\n"
-            f"focus_state={focus_state.value} | "
-            f"source={episode.source.value} | "
-            f"channel_id={bounded_channel} | "
-            f"raw_count={episode.raw_count} | "
-            f"l1_score={episode.l1_score:.2f} | "
-            f"priority={episode.priority.name}"
+            f"[CTX] focus_state={focus_state.value} "
+            f"{episode.source.value}:{bounded_channel} n={episode.raw_count} "
+            f"l1={episode.l1_score:.2f} {episode.priority.name}"
         )
 
         # Always reserve at least half the budget (min 24 chars) for the current event payload
@@ -497,19 +493,17 @@ class L2Decider:
 
         memory_section = ""
         if hits and remaining_optional > 0:
-            mem_lines = ["[CROSS-SOURCE MEMORY]"]
-            if has_cross_source:
-                mem_lines.append(
-                    "NOTE: Cross-source correlation detected across multiple channels/sources; "
-                    "evaluate for causal escalation."
-                )
+            mem_lines = [
+                "[CROSS-SOURCE MEMORY]"
+                + (" Cross-source correlation detected" if has_cross_source else "")
+            ]
             for hit in hits:
-                scope_tag = "CROSS-SOURCE" if hit.is_cross_source else "same-source"
-                entity_tag = f" entities={','.join(hit.entities[:3])}" if hit.entities else ""
-                summary_text = _truncate_text(" ".join(hit.summary.split()), 96)
+                scope_tag = "XSRC" if hit.is_cross_source else "same"
+                entity_tag = f" e={','.join(hit.entities[:2])}" if hit.entities else ""
+                summary_text = _truncate_text(" ".join(hit.summary.split()), 64)
                 mem_lines.append(
-                    f"- [{scope_tag}] {hit.source.value}:{hit.channel_id} "
-                    f"(id={hit.episode_id}, u={hit.urgency}{entity_tag}): {summary_text}"
+                    f"- [{scope_tag}] {hit.episode_id} {hit.source.value}:{hit.channel_id} "
+                    f"(u={hit.urgency}{entity_tag}): {summary_text}"
                 )
             raw_memory = "\n".join(mem_lines)
             usable_for_mem = max(0, remaining_optional - 2)

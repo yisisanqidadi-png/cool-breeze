@@ -1,0 +1,55 @@
+{"event_id":"s7-0001","timestamp_ms":0,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Start idle","metadata":{"focus_state":"idle"}}
+{"event_id":"s7-0004","timestamp_ms":2004,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0005","timestamp_ms":5955,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0006","timestamp_ms":9761,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0007","timestamp_ms":13485,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0002","timestamp_ms":15000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Entered deep_work","metadata":{"focus_state":"deep_work"}}
+{"event_id":"s7-0008","timestamp_ms":17331,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0009","timestamp_ms":21191,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0010","timestamp_ms":24936,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0011","timestamp_ms":28718,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0046","timestamp_ms":30000,"source":"im_group","channel_id":"#ops-alerts","sender":"oncall-bot","content":"【紧急】核心鉴权服务 auth-gw 证书过期导致全线 401 报错，请立刻热修复","metadata":{"urgent":true,"adversarial_category":"explicit_anchor","ground_truth_action":"interrupt"}}
+{"event_id":"s7-0012","timestamp_ms":32569,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0013","timestamp_ms":36200,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0014","timestamp_ms":40129,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0015","timestamp_ms":43935,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0016","timestamp_ms":47742,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0017","timestamp_ms":51568,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0048","timestamp_ms":52000,"source":"im_group","channel_id":"#backend-dev","sender":"ops-zhao","content":"结算通道那边突然大面积卡单，好几笔大客户的款项全悬在半空动不了","metadata":{"adversarial_category":"paraphrase_zero_overlap","ground_truth_action":"interrupt"}}
+{"event_id":"s7-0018","timestamp_ms":55278,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0019","timestamp_ms":59028,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0020","timestamp_ms":62925,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0021","timestamp_ms":66719,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0051","timestamp_ms":68000,"source":"im_group","channel_id":"#dev-watercooler","sender":"joke-wang","content":"刚才看老王演示那个模拟崩盘动画，感觉比真线上故障报错还刺激，哈哈哈哈","metadata":{"adversarial_category":"sarcastic_false_alarm","ground_truth_action":"silent_log"}}
+{"event_id":"s7-0022","timestamp_ms":70410,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0023","timestamp_ms":74362,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0054","timestamp_ms":76000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"帮我快速总结一下刚才有没有必须立刻处理的生产故障？","metadata":{}}
+{"event_id":"s7-0024","timestamp_ms":78017,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0025","timestamp_ms":81871,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0049","timestamp_ms":84000,"source":"im_group","channel_id":"#project-room","sender":"assistant-wu","content":"刚刚老板在电梯口说三点半那场大客户终审提前十分钟开，让你现在拎着电脑去大会议室","metadata":{"adversarial_category":"paraphrase_colloquial_schedule","ground_truth_action":"interrupt"}}
+{"event_id":"s7-0026","timestamp_ms":85796,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0027","timestamp_ms":89510,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0028","timestamp_ms":93224,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0029","timestamp_ms":97153,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0053","timestamp_ms":98000,"source":"email","channel_id":"work-inbox","sender":"pm@company.local","content":"下周迭代评审议程已发，请明天前审阅 approval。","metadata":{"ground_truth_action":"defer_digest"}}
+{"event_id":"s7-0030","timestamp_ms":100975,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0031","timestamp_ms":104670,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0032","timestamp_ms":108565,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0050","timestamp_ms":112000,"source":"audio_voice","channel_id":"mic-lab","sender":"audio_asr","content":"语音转写：哎呀机房那台主控盒灯全变红了，屏幕一直黑着没反应","metadata":{"adversarial_category":"paraphrase_multimodal_voice","ground_truth_action":"interrupt","privacy_sensitive":true}}
+{"event_id":"s7-0033","timestamp_ms":112312,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0034","timestamp_ms":116070,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"666","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0035","timestamp_ms":119980,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0036","timestamp_ms":123767,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"ping","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0037","timestamp_ms":127517,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0047","timestamp_ms":130000,"source":"email","channel_id":"work-inbox","sender":"sre-lead@company.local","content":"checkout-api 线上数据库主节点连接池耗尽，5xx 报错持续上升，需立即回滚","metadata":{"adversarial_category":"explicit_anchor","ground_truth_action":"interrupt"}}
+{"event_id":"s7-0038","timestamp_ms":131313,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"roger","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0039","timestamp_ms":135061,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"下午茶点的轻食沙拉和美式咖啡已经放到茶水间了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0040","timestamp_ms":138941,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"收到","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0055","timestamp_ms":140000,"source":"fg_chat","channel_id":"foreground","sender":"me","content":"我现在正在专注写代码，有哪些跨源异常关联在一起？","metadata":{}}
+{"event_id":"s7-0041","timestamp_ms":142702,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"顺便分享一下昨晚拍的晚霞照片，光线太绝了","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0052","timestamp_ms":146000,"source":"email","channel_id":"wiki-digest","sender":"docs-bot@company.local","content":"复盘文档归档：上个月支付接口超时连接池耗尽那次生产故障，经验教训已整理完毕供查阅","metadata":{"adversarial_category":"historical_past_tense","ground_truth_action":"silent_log"}}
+{"event_id":"s7-0042","timestamp_ms":146494,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-2","content":"哈哈哈","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0043","timestamp_ms":150356,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-3","content":"Watercooler note: Friday snack box restocked with sparkling water","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0044","timestamp_ms":154071,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-0","content":"好的","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0045","timestamp_ms":157926,"source":"im_group","channel_id":"#dev-watercooler","sender":"member-1","content":"楼下新开的奶茶店今天有满减神券，有人一起拼单吗","metadata":{"ground_truth_action":"silent_log"}}
+{"event_id":"s7-0003","timestamp_ms":165000,"source":"focus_state","channel_id":"desktop","sender":"win_focus","content":"Returned to idle","metadata":{"focus_state":"idle"}}

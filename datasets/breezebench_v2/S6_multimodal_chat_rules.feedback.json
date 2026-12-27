@@ -1,0 +1,14 @@
+{
+  "scenario_id": "S6_multimodal_chat_rules",
+  "title": "S6 四模态高频流 + Chat 动态规则定制 (Multimodal & Dynamic Rules)",
+  "description": "融合 IM/邮件/日历 + 设备遥测 + 语音转写 + 智能眼镜视觉四模态高噪流，流中通过 Chat 自然语言动态静默 `#marketing-bot` 并重点关注 `访客敲门`，同时验证 urgency=5 安全护栏与隐私本地化。",
+  "feedback_hooks": {},
+  "chat_rule_hooks": {
+    "35000": [
+      "静默 #marketing-bot 30分钟"
+    ],
+    "55000": [
+      "重点关注 访客敲门"
+    ]
+  }
+}

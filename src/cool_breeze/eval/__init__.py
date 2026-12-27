@@ -1,4 +1,4 @@
-"""BreezeBench-v1 evaluation, multi-baseline ablation, and benchmark reporting."""
+"""BreezeBench-v1 / BreezeBench-v2 evaluation, ablation, Failure Case Analysis, and real-capture replay."""
 
 from __future__ import annotations
 
@@ -10,20 +10,35 @@ from cool_breeze.eval.baselines import (
 from cool_breeze.eval.metrics import (
     DEFAULT_BASELINES,
     DEFAULT_SCENARIOS,
+    V2_SCENARIOS,
     AlertQualityMetrics,
     BaselineId,
     BaselineSuiteSummary,
     BreezeBenchSuiteReport,
     EfficiencyMetrics,
+    FailureCaseRecord,
+    FailureCaseType,
     LatencyQuantiles,
+    RealCaptureBaselineResult,
+    RealCaptureEvalReport,
     ScenarioId,
     ScenarioRunResult,
     compute_latency_quantiles,
     percentile_nearest_rank,
     safe_f1,
 )
-from cool_breeze.eval.report import format_suite_markdown, save_suite_report
-from cool_breeze.eval.runner import run_breezebench_suite, run_scenario_baseline
+from cool_breeze.eval.report import (
+    format_failure_cases_markdown,
+    format_neural_ablation_markdown,
+    format_real_capture_markdown,
+    format_suite_markdown,
+    save_suite_report,
+)
+from cool_breeze.eval.runner import (
+    evaluate_real_capture_trace,
+    run_breezebench_suite,
+    run_scenario_baseline,
+)
 from cool_breeze.eval.scenarios import (
     FeedbackKind,
     ScenarioDataset,
@@ -33,6 +48,8 @@ from cool_breeze.eval.scenarios import (
     build_s3_preemption,
     build_s4_focus_etiquette,
     build_s5_feedback_adaptation,
+    build_s6_multimodal_chat_rules,
+    build_s7_adversarial_hard_cases,
     build_scenario,
     save_breezebench_suite,
     save_scenario_jsonl,
@@ -46,22 +63,33 @@ __all__ = [
     "DEFAULT_BASELINES",
     "DEFAULT_SCENARIOS",
     "EfficiencyMetrics",
+    "FailureCaseRecord",
+    "FailureCaseType",
     "FeedbackKind",
     "FixedWindowBatcher",
     "FixedWindowConfig",
     "HybridSpilloverProvider",
     "LatencyQuantiles",
+    "RealCaptureBaselineResult",
+    "RealCaptureEvalReport",
     "ScenarioDataset",
     "ScenarioId",
     "ScenarioRunResult",
+    "V2_SCENARIOS",
     "build_all_scenarios",
     "build_s1_burst_noise",
     "build_s2_cross_source",
     "build_s3_preemption",
     "build_s4_focus_etiquette",
     "build_s5_feedback_adaptation",
+    "build_s6_multimodal_chat_rules",
+    "build_s7_adversarial_hard_cases",
     "build_scenario",
     "compute_latency_quantiles",
+    "evaluate_real_capture_trace",
+    "format_failure_cases_markdown",
+    "format_neural_ablation_markdown",
+    "format_real_capture_markdown",
     "format_suite_markdown",
     "percentile_nearest_rank",
     "run_breezebench_suite",

@@ -26,9 +26,20 @@ from cool_breeze.funnel.l2_decider import (
     L2Stats,
     parse_decision_json,
 )
+from cool_breeze.funnel.neural_backend import (
+    DEFAULT_MODEL_SEARCH_DIRS,
+    NeuralBackendInfo,
+    NeuralBackendStats,
+    NeuralEmbeddingBackend,
+    NeuralEmbeddingConfig,
+    NeuralTier,
+    build_l1_embedding_backend,
+    probe_npu_capabilities,
+)
 
 __all__ = [
     "BilingualLexicalBackend",
+    "DEFAULT_MODEL_SEARCH_DIRS",
     "DEFAULT_NOISE_PATTERNS",
     "DEFAULT_SOURCE_PRIORS",
     "DEFAULT_URGENCY_PROTOTYPES",
@@ -47,5 +58,12 @@ __all__ = [
     "L2Outcome",
     "L2Stats",
     "L2_SYSTEM_PROMPT",
+    "NeuralBackendInfo",
+    "NeuralBackendStats",
+    "NeuralEmbeddingBackend",
+    "NeuralEmbeddingConfig",
+    "NeuralTier",
+    "build_l1_embedding_backend",
     "parse_decision_json",
+    "probe_npu_capabilities",
 ]

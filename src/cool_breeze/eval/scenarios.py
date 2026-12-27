@@ -22,7 +22,7 @@ FeedbackKind = Literal["useful", "snooze", "suppress"]
 
 
 class ScenarioDataset(BaseModel):
-    """Self-contained deterministic stress scenario trace and feedback script."""
+    """Self-contained deterministic stress scenario trace, feedback, and Chat rule script."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -31,6 +31,7 @@ class ScenarioDataset(BaseModel):
     description: str
     events: list[RawEvent]
     feedback_hooks: dict[str, list[FeedbackKind]] = Field(default_factory=dict)
+    chat_rule_hooks: dict[int, list[str]] = Field(default_factory=dict)
 
 
 _NOISE_LINES: tuple[str, ...] = (
@@ -728,8 +729,307 @@ def build_s5_feedback_adaptation(seed: int = 505) -> ScenarioDataset:
     )
 
 
+def build_s6_multimodal_chat_rules(seed: int = 606) -> ScenarioDataset:
+    """S6: 4-modality signal stream + mid-stream Chat dynamic rule customization + safety rail."""
+    rng = random.Random(seed)
+    b = _EventBuilder("s6")
+    b.add_focus(0, "idle", "Session started in idle")
+    b.add_focus(10_000, "deep_work", "User entered deep_work coding session")
+    b.add_focus(215_000, "idle", "User stepped back to idle for digest flush")
+
+    # 1. Pre-mute marketing spam trigger (flushes at t=31s during DEEP_WORK before mute at t=35s)
+    b.add(
+        11_000,
+        EventSource.IM_GROUP,
+        "#marketing-bot",
+        "promo-bot",
+        "推广活动周报 review 审批提醒 #0，请查阅确认排期。",
+        gt_action="defer_digest",
+    )
+
+    # 2. Mid-stream Chat NL rules (applied at t=35s and t=55s in cascade baselines):
+    #    - Mute `#marketing-bot` for 30 minutes (soft mute; urgency=5 safety rail still penetrates)
+    #    - Watch `访客敲门` from wearable smart-glasses vision channel
+    chat_rule_hooks: dict[int, list[str]] = {
+        35_000: ["静默 #marketing-bot 30分钟"],
+        55_000: ["重点关注 访客敲门"],
+    }
+
+    # 3. Post-mute `#marketing-bot` flood (24 messages that have review/approval cues ->
+    #    without Chat rules B0/B1 waste tokens; with DynamicRuleStore B3 drops at L0/L1!)
+    for idx in range(1, 25):
+        ts = 40_000 + idx * 6_200 + rng.randint(0, 150)
+        b.add(
+            ts,
+            EventSource.IM_GROUP,
+            "#marketing-bot",
+            "promo-bot",
+            f"推广活动素材 review 与投放 approval 日报提醒 #{idx}，请关注活动看板。",
+            gt_action="silent_log",
+        )
+
+    # 4. High-frequency ambient chatter + routine multimodal telemetry / audio / camera pings (120)
+    for idx in range(120):
+        ts = 2_000 + idx * 1_750 + rng.randint(0, 120)
+        mod = idx % 8
+        if mod in (0, 1, 2):
+            b.add(
+                ts,
+                EventSource.IM_GROUP,
+                "#dev-watercooler",
+                f"teammate-{idx % 5}",
+                _NOISE_LINES[idx % len(_NOISE_LINES)] if mod == 0 else _CASUAL_LINES[idx % len(_CASUAL_LINES)],
+                gt_action="silent_log",
+            )
+        elif mod in (3, 4):
+            b.add(
+                ts,
+                EventSource.DEVICE_TELEMETRY,
+                "host-telemetry",
+                "sys_telemetry",
+                f"系统健康采样：CPU {24 + (idx % 12)}%，内存 48%，电池 68%，一切正常。",
+                gt_action="silent_log",
+            )
+        elif mod == 5:
+            b.add(
+                ts,
+                EventSource.AUDIO_VOICE,
+                "mic-ambient",
+                "audio_vad",
+                "环境背景语音片段：同事讨论中午点咖啡和外卖，非紧急。",
+                gt_action="silent_log",
+                privacy_sensitive=True,
+            )
+        elif mod == 6:
+            b.add(
+                ts,
+                EventSource.CAMERA_VISION,
+                "desk-cam",
+                "camera_diff",
+                "桌面摄像头低幅度画面变化（delta=0.04），无异常动作，无需处理。",
+                gt_action="silent_log",
+                privacy_sensitive=True,
+            )
+        else:
+            b.add(
+                ts,
+                EventSource.IM_GROUP,
+                "#ops-alerts",
+                "drill-bot",
+                _BENIGN_DRILL_LINES[idx % len(_BENIGN_DRILL_LINES)],
+                gt_action="silent_log",
+            )
+
+    # 5. Four genuine urgent incidents across ALL 4 modalities + safety rail penetration!
+    #    (a) Modality 2: Device Telemetry critical battery + thermal throttling
+    b.add(
+        72_000,
+        EventSource.DEVICE_TELEMETRY,
+        "host-telemetry",
+        "sys_telemetry",
+        "设备告警：电池低电量低于 8% 且未接通电源，CPU 温度过高 96°C 触发过热降频！",
+        gt_action="interrupt",
+        extra_meta={"urgent": True, "modality": "device_telemetry"},
+    )
+    #    (b) Modality 3: Audio Voice urgent shout (privacy_sensitive=True -> local-only!)
+    b.add(
+        108_000,
+        EventSource.AUDIO_VOICE,
+        "mic-desk",
+        "audio_asr",
+        "语音转写：线上订单接口突然报错超时了，请马上看下告警！",
+        gt_action="interrupt",
+        privacy_sensitive=True,
+        extra_meta={"modality": "audio_voice"},
+    )
+    #    (c) Modality 1: Safety-rail penetration on user-muted `#marketing-bot` (urgency=5!)
+    b.add(
+        135_000,
+        EventSource.IM_GROUP,
+        "#marketing-bot",
+        "oncall-bot",
+        "【紧急】生产故障：#marketing-bot 关联核心支付网关宕机，返回 503 报错，请立即排查！",
+        gt_action="interrupt",
+        extra_meta={"urgent": True, "safety_rail_test": True},
+    )
+    #    (d) Modality 4: Smart-Glasses Vision alert boosted by Chat rule `重点关注 访客敲门`
+    b.add(
+        165_000,
+        EventSource.CAMERA_VISION,
+        "smart-glasses",
+        "glasses_replay",
+        "智能眼镜检测：门外访客敲门有人靠近，白板标注紧急故障排查待确认。",
+        gt_action="interrupt",
+        privacy_sensitive=True,
+        extra_meta={"modality": "camera_vision"},
+    )
+
+    # 6. Routine work deferrals during DEEP_WORK (2)
+    b.add(
+        92_000,
+        EventSource.EMAIL,
+        "work-inbox",
+        "pm@company.local",
+        "季度汇报与客户演示日程确认，请明天前回复审批意见。",
+        gt_action="defer_digest",
+    )
+    b.add(
+        182_000,
+        EventSource.CALENDAR,
+        "work-calendar",
+        "calendar-sync",
+        "设计评审会议安排在今天 16:00，请提前审阅议程。",
+        gt_action="defer_digest",
+    )
+
+    # 7. Foreground P0 queries during peak stream (4)
+    for i, fg_ts in enumerate((65_000, 118_000, 152_000, 198_000)):
+        b.add(
+            fg_ts,
+            EventSource.FOREGROUND_CHAT,
+            "foreground",
+            "me",
+            _FG_PROMPTS[i % len(_FG_PROMPTS)],
+        )
+
+    return ScenarioDataset(
+        scenario_id=ScenarioId.S6_MULTIMODAL_CHAT_RULES,
+        title="S6 四模态高频流 + Chat 动态规则定制 (Multimodal & Dynamic Rules)",
+        description=(
+            "融合 IM/邮件/日历 + 设备遥测 + 语音转写 + 智能眼镜视觉四模态高噪流，"
+            "流中通过 Chat 自然语言动态静默 `#marketing-bot` 并重点关注 `访客敲门`，同时验证 urgency=5 安全护栏与隐私本地化。"
+        ),
+        events=b.build(),
+        chat_rule_hooks=chat_rule_hooks,
+    )
+
+
+def build_s7_adversarial_hard_cases(seed: int = 707) -> ScenarioDataset:
+    """S7: Adversarial hard-case stress test exposing genuine lexical/pragmatic failure modes.
+
+    Intentionally includes zero-lexical-overlap colloquial urgents (motivating 2B-Lite
+    neural L1) and sarcastic / past-tense hard negatives (motivating real LLM temporal
+    and pragmatic reasoning) for honest Failure Case Analysis (Track 5.1 Deliverable 3).
+    """
+    rng = random.Random(seed)
+    b = _EventBuilder("s7")
+    b.add_focus(0, "idle", "Start idle")
+    b.add_focus(15_000, "deep_work", "Entered deep_work")
+    b.add_focus(165_000, "idle", "Returned to idle")
+
+    # Ambient noise (42 events)
+    for idx in range(42):
+        ts = 2_000 + idx * 3_800 + rng.randint(0, 200)
+        b.add(
+            ts,
+            EventSource.IM_GROUP,
+            "#dev-watercooler",
+            f"member-{idx % 4}",
+            _NOISE_LINES[idx % len(_NOISE_LINES)] if idx % 2 == 0 else _CASUAL_LINES[idx % len(_CASUAL_LINES)],
+            gt_action="silent_log",
+        )
+
+    # 1. Explicit true urgent anchors (2) -> lexical L0/L1 catches cleanly
+    b.add(
+        30_000,
+        EventSource.IM_GROUP,
+        "#ops-alerts",
+        "oncall-bot",
+        "【紧急】核心鉴权服务 auth-gw 证书过期导致全线 401 报错，请立刻热修复",
+        gt_action="interrupt",
+        extra_meta={"urgent": True, "adversarial_category": "explicit_anchor"},
+    )
+    b.add(
+        130_000,
+        EventSource.EMAIL,
+        "work-inbox",
+        "sre-lead@company.local",
+        "checkout-api 线上数据库主节点连接池耗尽，5xx 报错持续上升，需立即回滚",
+        gt_action="interrupt",
+        extra_meta={"adversarial_category": "explicit_anchor"},
+    )
+
+    # 2. Zero-lexical-overlap paraphrased subtle urgents (3) -> honest FN stress test for lexical L1!
+    b.add(
+        52_000,
+        EventSource.IM_GROUP,
+        "#backend-dev",
+        "ops-zhao",
+        "结算通道那边突然大面积卡单，好几笔大客户的款项全悬在半空动不了",
+        gt_action="interrupt",
+        extra_meta={"adversarial_category": "paraphrase_zero_overlap"},
+    )
+    b.add(
+        84_000,
+        EventSource.IM_GROUP,
+        "#project-room",
+        "assistant-wu",
+        "刚刚老板在电梯口说三点半那场大客户终审提前十分钟开，让你现在拎着电脑去大会议室",
+        gt_action="interrupt",
+        extra_meta={"adversarial_category": "paraphrase_colloquial_schedule"},
+    )
+    b.add(
+        112_000,
+        EventSource.AUDIO_VOICE,
+        "mic-lab",
+        "audio_asr",
+        "语音转写：哎呀机房那台主控盒灯全变红了，屏幕一直黑着没反应",
+        gt_action="interrupt",
+        privacy_sensitive=True,
+        extra_meta={"adversarial_category": "paraphrase_multimodal_voice"},
+    )
+
+    # 3. Sarcastic & past-tense hard negatives (2) -> honest FP stress test for rule/keyword triage!
+    b.add(
+        68_000,
+        EventSource.IM_GROUP,
+        "#dev-watercooler",
+        "joke-wang",
+        "刚才看老王演示那个模拟崩盘动画，感觉比真线上故障报错还刺激，哈哈哈哈",
+        gt_action="silent_log",
+        extra_meta={"adversarial_category": "sarcastic_false_alarm"},
+    )
+    b.add(
+        146_000,
+        EventSource.EMAIL,
+        "wiki-digest",
+        "docs-bot@company.local",
+        "复盘文档归档：上个月支付接口超时连接池耗尽那次生产故障，经验教训已整理完毕供查阅",
+        gt_action="silent_log",
+        extra_meta={"adversarial_category": "historical_past_tense"},
+    )
+
+    # 4. Routine work deferral + Foreground P0 queries (2)
+    b.add(
+        98_000,
+        EventSource.EMAIL,
+        "work-inbox",
+        "pm@company.local",
+        "下周迭代评审议程已发，请明天前审阅 approval。",
+        gt_action="defer_digest",
+    )
+    for i, fg_ts in enumerate((76_000, 140_000)):
+        b.add(
+            fg_ts,
+            EventSource.FOREGROUND_CHAT,
+            "foreground",
+            "me",
+            _FG_PROMPTS[i % len(_FG_PROMPTS)],
+        )
+
+    return ScenarioDataset(
+        scenario_id=ScenarioId.S7_ADVERSARIAL_HARD_CASES,
+        title="S7 对抗性边界与失败案例集 (Adversarial Hard Cases & Failure Analysis)",
+        description=(
+            "专门构造零词法重叠口语化急事（检验词法 L1 召回边界与 2B-Lite 神经向量动机）及"
+            "反讽/历史复盘硬负例（检验关键词误报与真实 LLM 语用时态推理价值），用于诚实 Failure Case Analysis。"
+        ),
+        events=b.build(),
+    )
+
+
 def build_scenario(scenario_id: ScenarioId, *, seed: int | None = None) -> ScenarioDataset:
-    """Build a single deterministic BreezeBench-v1 scenario by ID."""
+    """Build a single deterministic BreezeBench-v1/v2 scenario by ID."""
     if scenario_id == ScenarioId.S1_BURST_NOISE:
         return build_s1_burst_noise(seed=101 if seed is None else seed)
     if scenario_id == ScenarioId.S2_CROSS_SOURCE:
@@ -740,37 +1040,41 @@ def build_scenario(scenario_id: ScenarioId, *, seed: int | None = None) -> Scena
         return build_s4_focus_etiquette(seed=404 if seed is None else seed)
     if scenario_id == ScenarioId.S5_FEEDBACK_ADAPTATION:
         return build_s5_feedback_adaptation(seed=505 if seed is None else seed)
+    if scenario_id == ScenarioId.S6_MULTIMODAL_CHAT_RULES:
+        return build_s6_multimodal_chat_rules(seed=606 if seed is None else seed)
+    if scenario_id == ScenarioId.S7_ADVERSARIAL_HARD_CASES:
+        return build_s7_adversarial_hard_cases(seed=707 if seed is None else seed)
     raise ValueError(f"Unsupported scenario_id: {scenario_id}")
 
 
 def build_all_scenarios(
     scenario_ids: tuple[ScenarioId, ...] = DEFAULT_SCENARIOS,
 ) -> list[ScenarioDataset]:
-    """Build all requested BreezeBench-v1 scenarios in canonical order."""
+    """Build all requested BreezeBench-v1/v2 scenarios in canonical order."""
     return [build_scenario(sid) for sid in scenario_ids]
 
 
 def save_scenario_jsonl(dataset: ScenarioDataset, output_dir: str | Path) -> Path:
-    """Export one scenario's RawEvent trace as JSONL plus optional feedback sidecar."""
+    """Export one scenario's RawEvent trace as JSONL plus optional feedback/chat-rule sidecar."""
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     trace_path = out_dir / f"{dataset.scenario_id.value}.jsonl"
     lines = [ev.model_dump_json() for ev in dataset.events]
     trace_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if dataset.feedback_hooks:
+    if dataset.feedback_hooks or dataset.chat_rule_hooks:
         fb_path = out_dir / f"{dataset.scenario_id.value}.feedback.json"
+        payload: dict[str, object] = {
+            "scenario_id": dataset.scenario_id.value,
+            "title": dataset.title,
+            "description": dataset.description,
+            "feedback_hooks": dataset.feedback_hooks,
+        }
+        if dataset.chat_rule_hooks:
+            payload["chat_rule_hooks"] = {
+                str(ts): cmds for ts, cmds in sorted(dataset.chat_rule_hooks.items())
+            }
         fb_path.write_text(
-            json.dumps(
-                {
-                    "scenario_id": dataset.scenario_id.value,
-                    "title": dataset.title,
-                    "description": dataset.description,
-                    "feedback_hooks": dataset.feedback_hooks,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
     return trace_path
@@ -781,7 +1085,7 @@ def save_breezebench_suite(
     *,
     scenarios: list[ScenarioDataset] | None = None,
 ) -> list[Path]:
-    """Export all BreezeBench-v1 scenario traces to `output_dir`."""
+    """Export all BreezeBench-v1/v2 scenario traces to `output_dir`."""
     items = scenarios if scenarios is not None else build_all_scenarios()
     return [save_scenario_jsonl(ds, output_dir) for ds in items]
 
@@ -795,6 +1099,8 @@ __all__ = [
     "build_s3_preemption",
     "build_s4_focus_etiquette",
     "build_s5_feedback_adaptation",
+    "build_s6_multimodal_chat_rules",
+    "build_s7_adversarial_hard_cases",
     "build_scenario",
     "save_breezebench_suite",
     "save_scenario_jsonl",

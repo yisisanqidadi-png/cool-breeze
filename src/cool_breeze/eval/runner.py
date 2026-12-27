@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import Counter
+from pathlib import Path
 
+from cool_breeze.adapters.recorder import load_jsonl_events_resilient
 from cool_breeze.core.clock import ManualClock
 from cool_breeze.core.memory_types import DeferredAlert
+from cool_breeze.core.rules import DynamicRuleStore, parse_chat_rule_actions
 from cool_breeze.core.runtime import (
     DEFAULT_SYSTEM_PROMPT,
     FOREGROUND_SYSTEM_PROMPT,
@@ -40,14 +44,23 @@ from cool_breeze.eval.metrics import (
     BaselineSuiteSummary,
     BreezeBenchSuiteReport,
     EfficiencyMetrics,
+    FailureCaseRecord,
+    RealCaptureBaselineResult,
+    RealCaptureEvalReport,
     ScenarioId,
     ScenarioRunResult,
     compute_latency_quantiles,
+    percentile_nearest_rank,
     safe_f1,
 )
 from cool_breeze.eval.scenarios import ScenarioDataset, build_all_scenarios
 from cool_breeze.funnel.l0_coalescer import L0Coalescer, _parse_focus_state
-from cool_breeze.funnel.l1_scorer import L1Evaluation, L1Scorer
+from cool_breeze.funnel.l1_scorer import (
+    BilingualLexicalBackend,
+    EmbeddingBackend,
+    L1Evaluation,
+    L1Scorer,
+)
 from cool_breeze.funnel.l2_decider import L2Decider, parse_decision_json
 from cool_breeze.llm.base import LLMProvider
 from cool_breeze.llm.sim_provider import ThrottledSimProvider
@@ -152,12 +165,56 @@ def _count_busy_non_urgent_events(events: list[RawEvent]) -> int:
     return count
 
 
+def _diagnose_failure(
+    *,
+    failure_type: str,
+    stage: str,
+    adversarial_category: str,
+    baseline: BaselineId,
+) -> str:
+    """Produce a concise, honest engineering diagnosis for a recorded FailureCaseRecord."""
+    if adversarial_category in (
+        "paraphrase_zero_overlap",
+        "paraphrase_colloquial_schedule",
+        "paraphrase_multimodal_voice",
+    ):
+        return (
+            "Zero-lexical-overlap colloquial phrasing missed by lexical/rule filter "
+            "(primary motivation for 2B-Lite Neural L1 bge-small-zh-v1.5 + real LLM L2)."
+        )
+    if adversarial_category == "sarcastic_false_alarm":
+        return (
+            "Sarcastic comparison contains urgent keywords without explicit drill negation; "
+            "requires pragmatic real-LLM L2 reasoning or negative-context cues."
+        )
+    if adversarial_category == "historical_past_tense":
+        return (
+            "Past-tense postmortem mentions historical outage keywords; "
+            "requires temporal/tense grounding at L1/L2 to avoid false alerts."
+        )
+    if failure_type == "duplicate_spam_interrupt":
+        return (
+            f"{baseline.value} lacks WorkingMemory topic-fingerprint cooldown, "
+            "causing repeated interrupts on the same ongoing incident."
+        )
+    if failure_type == "false_negative_interrupt":
+        if stage == "l0_dropped":
+            return "Filtered out at L0 (noise/dedup/rule gate) before L1/L2 inspection."
+        if stage == "l1_dropped":
+            return "Dropped below L1 threshold (insufficient lexical/semantic overlap with urgency prototypes)."
+        return "Reached L2/model but was under-classified (missing cross-source escalation or semantic cues)."
+    if failure_type == "false_positive_interrupt":
+        return "Non-urgent event over-classified as INTERRUPT (keyword false trigger or missing focus/rule suppression)."
+    return "Actionable defer_digest event was dropped or misrouted instead of entering deferred digest queue."
+
+
 async def run_scenario_baseline(
     dataset: ScenarioDataset,
     baseline: BaselineId,
     *,
     config: ReplayConfig | None = None,
     fixed_window_config: FixedWindowConfig | None = None,
+    l1_backend: EmbeddingBackend | None = None,
     cloud_ttft_ms: float = 220.0,
     cloud_decode_tokens_per_sec: float = 75.0,
 ) -> ScenarioRunResult:
@@ -263,9 +320,23 @@ async def run_scenario_baseline(
     # Shared evaluation-only WorkingMemory for consistent duplicate-spam topic identity across B0..B4
     eval_store = MemoryStore(":memory:")
     eval_wm = WorkingMemory(eval_store, config=cfg.working_memory, clock=clock)
+    rule_store: DynamicRuleStore | None = (
+        DynamicRuleStore(store=store, clock=clock)
+        if (use_cascade and dataset.chat_rule_hooks)
+        else None
+    )
+    active_l1_backend: EmbeddingBackend = (
+        l1_backend if l1_backend is not None else BilingualLexicalBackend()
+    )
     l1_cfg = cfg.l1.model_copy(update={"enabled": use_l1})
     l1_scorer: L1Scorer | None = (
-        L1Scorer(config=l1_cfg, working_memory=wm, preference_engine=pref)
+        L1Scorer(
+            config=l1_cfg,
+            backend=active_l1_backend,
+            working_memory=wm,
+            preference_engine=pref,
+            rule_store=rule_store,
+        )
         if use_cascade
         else None
     )
@@ -334,6 +405,7 @@ async def run_scenario_baseline(
                 if (l1_scorer is not None and use_l1)
                 else None
             ),
+            rule_store=rule_store,
         )
         if use_cascade
         else None
@@ -370,8 +442,31 @@ async def run_scenario_baseline(
     auto_suppressed_topics: set[tuple[str, str, str]] = set()
     triggered_feedback_eids: set[str] = set()
     cross_source_linked_decisions = 0
+    chat_rules_applied = 0
     naive_focus_updates = 0
     fb_seq = 0
+    pending_chat_rule_times = sorted(dataset.chat_rule_hooks.keys()) if rule_store is not None else []
+    chat_rule_cursor = 0
+    seen_in_l0_output: set[str] = set()
+    l1_dropped_event_ids: set[str] = set()
+    event_final_action: dict[str, str] = {}
+    failure_cases: list[FailureCaseRecord] = []
+
+    def _apply_due_chat_rules(up_to_ms: int) -> None:
+        nonlocal chat_rule_cursor, chat_rules_applied
+        if rule_store is None:
+            return
+        while (
+            chat_rule_cursor < len(pending_chat_rule_times)
+            and pending_chat_rule_times[chat_rule_cursor] <= up_to_ms
+        ):
+            hook_ts = pending_chat_rule_times[chat_rule_cursor]
+            chat_rule_cursor += 1
+            for cmd in dataset.chat_rule_hooks.get(hook_ts, []):
+                actions = parse_chat_rule_actions(cmd)
+                if actions:
+                    res = rule_store.apply_actions(actions, now_ms=clock.now_ms())
+                    chat_rules_applied += len(res.applied)
 
     def _apply_feedback_hooks(
         member_event_ids: list[str],
@@ -433,6 +528,11 @@ async def run_scenario_baseline(
         if result.shed:
             return
 
+        for eid in member_event_ids:
+            prev_act = event_final_action.get(eid)
+            if prev_act != ReminderAction.INTERRUPT.value:
+                event_final_action[eid] = action.value
+
         if action == ReminderAction.INTERRUPT:
             interrupt_alerts_delivered += 1
             new_gt_hits = [
@@ -457,8 +557,37 @@ async def run_scenario_baseline(
                     prev_alert_ms is not None
                     and (completed_ms - prev_alert_ms) < cfg.working_memory.alert_cooldown_ms
                 )
-                if already_gt_hits or within_cooldown:
+                is_dup = bool(already_gt_hits or within_cooldown)
+                if is_dup:
                     duplicate_spam_interrupts += 1
+                rep_eid = member_event_ids[-1] if member_event_ids else "unknown"
+                rep_ev = raw_by_id.get(rep_eid)
+                adv_cat = str(rep_ev.metadata.get("adversarial_category", "")) if rep_ev else ""
+                ft = "duplicate_spam_interrupt" if is_dup else "false_positive_interrupt"
+                stage = "cooldown_missing" if is_dup else "l2_over_classified"
+                failure_cases.append(
+                    FailureCaseRecord(
+                        scenario_id=dataset.scenario_id,
+                        baseline=baseline,
+                        event_id=rep_eid,
+                        source=rep_ev.source.value if rep_ev else "unknown",
+                        channel_id=rep_ev.channel_id if rep_ev else "",
+                        failure_type=ft,
+                        expected_action=str(rep_ev.metadata.get("ground_truth_action", "silent_log"))
+                        if rep_ev
+                        else "silent_log",
+                        actual_action=ReminderAction.INTERRUPT.value,
+                        stage=stage,
+                        adversarial_category=adv_cat,
+                        content_preview=(rep_ev.content[:100] if rep_ev else ""),
+                        diagnosis=_diagnose_failure(
+                            failure_type=ft,
+                            stage=stage,
+                            adversarial_category=adv_cat,
+                            baseline=baseline,
+                        ),
+                    )
+                )
 
             last_alerted_at_ms[topic_key] = completed_ms
             if focus_at_delivery in (FocusState.DEEP_WORK, FocusState.IN_MEETING):
@@ -486,6 +615,7 @@ async def run_scenario_baseline(
 
     def _submit_episode_list(episodes: list[EventEpisode]) -> None:
         for ep in episodes:
+            seen_in_l0_output.update(ep.event_ids)
             is_fg = (
                 ep.priority == Priority.P0_FOREGROUND
                 or ep.source == EventSource.FOREGROUND_CHAT
@@ -493,6 +623,7 @@ async def run_scenario_baseline(
             if use_cascade and l1_scorer is not None and l2_decider is not None:
                 l1_eval = l1_scorer.score(ep, now_ms=clock.now_ms())
                 if not l1_eval.should_escalate:
+                    l1_dropped_event_ids.update(ep.event_ids)
                     continue
                 scored_ep = l1_eval.episode
                 if not is_fg:
@@ -643,8 +774,9 @@ async def run_scenario_baseline(
             ]
             if not candidates:
                 break
-            next_ts = min(candidates)
-            await clock.advance_to(next_ts)
+            next_ts = max(clock.now_ms(), min(candidates))
+            if next_ts > clock.now_ms():
+                await clock.advance_to(next_ts)
             await _settle()
             if due_batch is not None and clock.now_ms() >= due_batch:
                 if coalescer is not None:
@@ -690,6 +822,7 @@ async def run_scenario_baseline(
             batch_ts = events[idx].timestamp_ms
             if batch_ts > clock.now_ms():
                 await _advance_until(batch_ts)
+            _apply_due_chat_rules(batch_ts)
 
             batch: list[RawEvent] = []
             while idx < total and events[idx].timestamp_ms == batch_ts:
@@ -945,6 +1078,74 @@ async def run_scenario_baseline(
     gt_e2e_vals = list(gt_urgent_e2e.values())
     wall_elapsed_ms = round((time.perf_counter() - wall_t0) * 1000.0, 2)
 
+    # Record honest False Negative cases for missed GT interrupts and missed GT defers
+    for missed_eid in sorted(gt_interrupt_ids - recalled_interrupt_ids):
+        ev = raw_by_id[missed_eid]
+        adv_cat = str(ev.metadata.get("adversarial_category", ""))
+        if baseline == BaselineId.B0_NAIVE:
+            stage = "l2_under_classified"
+        elif missed_eid in l1_dropped_event_ids:
+            stage = "l1_dropped"
+        elif missed_eid not in seen_in_l0_output:
+            stage = "l0_dropped"
+        else:
+            stage = "l2_under_classified"
+        actual_act = event_final_action.get(missed_eid, stage)
+        failure_cases.append(
+            FailureCaseRecord(
+                scenario_id=dataset.scenario_id,
+                baseline=baseline,
+                event_id=missed_eid,
+                source=ev.source.value,
+                channel_id=ev.channel_id,
+                failure_type="false_negative_interrupt",
+                expected_action="interrupt",
+                actual_action=actual_act,
+                stage=stage,
+                adversarial_category=adv_cat,
+                content_preview=ev.content[:100],
+                diagnosis=_diagnose_failure(
+                    failure_type="false_negative_interrupt",
+                    stage=stage,
+                    adversarial_category=adv_cat,
+                    baseline=baseline,
+                ),
+            )
+        )
+    for missed_def_eid in sorted(gt_defer_ids - recalled_defer_ids):
+        ev = raw_by_id[missed_def_eid]
+        adv_cat = str(ev.metadata.get("adversarial_category", ""))
+        if baseline == BaselineId.B0_NAIVE:
+            stage = "l2_under_classified"
+        elif missed_def_eid in l1_dropped_event_ids:
+            stage = "l1_dropped"
+        elif missed_def_eid not in seen_in_l0_output:
+            stage = "l0_dropped"
+        else:
+            stage = "l2_under_classified"
+        actual_act = event_final_action.get(missed_def_eid, stage)
+        failure_cases.append(
+            FailureCaseRecord(
+                scenario_id=dataset.scenario_id,
+                baseline=baseline,
+                event_id=missed_def_eid,
+                source=ev.source.value,
+                channel_id=ev.channel_id,
+                failure_type="false_negative_defer",
+                expected_action="defer_digest",
+                actual_action=actual_act,
+                stage=stage,
+                adversarial_category=adv_cat,
+                content_preview=ev.content[:100],
+                diagnosis=_diagnose_failure(
+                    failure_type="false_negative_defer",
+                    stage=stage,
+                    adversarial_category=adv_cat,
+                    baseline=baseline,
+                ),
+            )
+        )
+
     return ScenarioRunResult(
         scenario_id=dataset.scenario_id,
         baseline=baseline,
@@ -960,6 +1161,9 @@ async def run_scenario_baseline(
         feedback_applied=feedback_applied,
         auto_suppressed_topics=len(auto_suppressed_topics),
         cross_source_linked_decisions=cross_source_linked_decisions,
+        chat_rules_applied=chat_rules_applied,
+        l1_backend_name=active_l1_backend.name,
+        failure_cases=failure_cases,
         simulated_duration_ms=clock.now_ms() - start_ms,
         wall_elapsed_ms=wall_elapsed_ms,
         raw_p0_queue_waits_ms=p0_queue_waits,
@@ -1121,11 +1325,13 @@ async def run_breezebench_suite(
     baselines: tuple[BaselineId, ...] = DEFAULT_BASELINES,
     config: ReplayConfig | None = None,
     fixed_window_config: FixedWindowConfig | None = None,
+    l1_backend: EmbeddingBackend | None = None,
 ) -> BreezeBenchSuiteReport:
-    """Run the complete BreezeBench-v1 suite across scenarios and baselines."""
+    """Run the complete BreezeBench-v1/v2 suite across scenarios and baselines."""
     cfg = config or ReplayConfig()
     datasets = scenarios if scenarios is not None else build_all_scenarios(scenario_ids)
     bl_list = list(baselines)
+    active_backend = l1_backend if l1_backend is not None else BilingualLexicalBackend()
 
     raw_runs: list[ScenarioRunResult] = []
     for ds in datasets:
@@ -1135,14 +1341,21 @@ async def run_breezebench_suite(
                 bl,
                 config=cfg,
                 fixed_window_config=fixed_window_config,
+                l1_backend=active_backend,
             )
             raw_runs.append(res)
 
     runs = _attach_b0_deltas(raw_runs)
     summaries = _aggregate_baseline_summaries(runs, bl_list)
     eff_fixed = fixed_window_config or FixedWindowConfig()
+    is_v2 = any(
+        ds.scenario_id in (ScenarioId.S6_MULTIMODAL_CHAT_RULES, ScenarioId.S7_ADVERSARIAL_HARD_CASES)
+        for ds in datasets
+    )
     return BreezeBenchSuiteReport(
+        benchmark_version="BreezeBench-v2" if is_v2 else "BreezeBench-v1",
         provider_name=cfg.provider_name,
+        l1_backend_name=active_backend.name,
         fixed_window_ms=eff_fixed.window_ms,
         local_max_concurrency=cfg.scheduler.max_concurrency,
         ttft_ms=cfg.ttft_ms,
@@ -1154,7 +1367,142 @@ async def run_breezebench_suite(
     )
 
 
+async def evaluate_real_capture_trace(
+    trace_path: str | Path,
+    *,
+    config: ReplayConfig | None = None,
+    baselines: tuple[BaselineId, ...] = (
+        BaselineId.B0_NAIVE,
+        BaselineId.B1_FIXED_WINDOW,
+        BaselineId.B2B_NO_L1,
+        BaselineId.B3_COOL_BREEZE,
+    ),
+    fixed_window_config: FixedWindowConfig | None = None,
+    l1_backend: EmbeddingBackend | None = None,
+    prior_skipped_corrupt: int = 0,
+    prior_clamped_non_monotonic: int = 0,
+) -> RealCaptureEvalReport:
+    """Replay an unlabeled anonymized real-world JSONL capture across B0..B3."""
+    cfg = config or ReplayConfig()
+    active_backend = l1_backend if l1_backend is not None else BilingualLexicalBackend()
+    events, skipped_corrupt, clamped = load_jsonl_events_resilient(trace_path)
+    if not events:
+        raise ValueError(f"Real capture trace has no valid events: {trace_path}")
+
+    by_source = Counter(ev.source.value for ev in events)
+    focus_counts: Counter[str] = Counter()
+    bg_ts: list[int] = []
+    for ev in events:
+        if ev.source == EventSource.FOCUS_STATE:
+            focus_counts[_parse_focus_state(ev).value] += 1
+        elif ev.source != EventSource.FOREGROUND_CHAT:
+            bg_ts.append(ev.timestamp_ms)
+
+    peak_per_min = 0
+    if bg_ts:
+        left = 0
+        for right, t_r in enumerate(bg_ts):
+            while bg_ts[left] <= t_r - 60_000:
+                left += 1
+            peak_per_min = max(peak_per_min, right - left + 1)
+
+    duration_ms = events[-1].timestamp_ms - events[0].timestamp_ms if len(events) >= 2 else 0
+    dataset = ScenarioDataset(
+        scenario_id=ScenarioId.S1_BURST_NOISE,
+        title=f"Real Capture ({Path(trace_path).name})",
+        description="Anonymized live workstation capture replayed on deterministic ManualClock.",
+        events=events,
+    )
+
+    # Also capture L2 action breakdown cleanly per baseline by inspecting RunResult + direct counts
+    raw_results: list[RealCaptureBaselineResult] = []
+    b0_calls = 0
+    b0_tokens = 0
+    for bl in baselines:
+        run_res = await run_scenario_baseline(
+            dataset,
+            bl,
+            config=cfg,
+            fixed_window_config=fixed_window_config,
+            l1_backend=active_backend,
+        )
+        eff = run_res.efficiency
+        q = run_res.quality
+        if bl == BaselineId.B0_NAIVE:
+            b0_calls = eff.llm_calls_started
+            b0_tokens = eff.total_tokens
+
+        l2_int = q.interrupt_alerts_delivered
+        l2_def = q.defer_alerts_enqueued
+        l2_sil = max(0, eff.llm_calls_completed - l2_int - l2_def - eff.foreground_queries)
+        lat_samples = run_res.raw_p1_e2e_ms or run_res.raw_p0_e2e_ms
+        p95_lat = percentile_nearest_rank(lat_samples, 95.0) if lat_samples else 0.0
+
+        raw_results.append(
+            RealCaptureBaselineResult(
+                baseline=bl,
+                l1_backend_name=active_backend.name,
+                raw_events=eff.raw_events,
+                background_events=eff.evaluable_background_events,
+                focus_updates=eff.focus_updates,
+                l0_dropped_noise=eff.l0_dropped_noise,
+                l0_dropped_duplicates=eff.l0_dropped_duplicates,
+                l0_episodes_emitted=eff.l0_episodes_emitted,
+                l1_dropped_low_score=eff.l1_dropped_low_score,
+                l1_dropped_suppressed=eff.l1_dropped_suppressed,
+                l1_promoted_urgent=eff.l1_promoted_urgent,
+                llm_calls_started=eff.llm_calls_started,
+                total_prompt_tokens=eff.total_prompt_tokens,
+                total_completion_tokens=eff.total_completion_tokens,
+                total_tokens=eff.total_tokens,
+                l2_interrupts=l2_int,
+                l2_deferred=l2_def,
+                l2_silent=l2_sil,
+                deferred_flushed=run_res.deferred_flushed,
+                p95_decision_latency_ms=p95_lat,
+                simulated_duration_ms=run_res.simulated_duration_ms,
+            )
+        )
+
+    final_results: list[RealCaptureBaselineResult] = []
+    for item in raw_results:
+        call_red = (
+            round(((b0_calls - item.llm_calls_started) / b0_calls) * 100.0, 2)
+            if b0_calls > 0
+            else None
+        )
+        tok_sav = (
+            round(((b0_tokens - item.total_tokens) / b0_tokens) * 100.0, 2)
+            if b0_tokens > 0
+            else None
+        )
+        final_results.append(
+            item.model_copy(
+                update={
+                    "call_reduction_pct_vs_b0": call_red,
+                    "token_savings_pct_vs_b0": tok_sav,
+                }
+            )
+        )
+
+    return RealCaptureEvalReport(
+        trace_path=Path(trace_path).name,
+        provider_name=cfg.provider_name,
+        total_events=len(events),
+        background_events=len(bg_ts),
+        focus_updates=by_source.get(EventSource.FOCUS_STATE.value, 0),
+        duration_ms=duration_ms,
+        peak_bg_events_per_min=peak_per_min,
+        skipped_corrupt_lines=skipped_corrupt + max(0, prior_skipped_corrupt),
+        clamped_non_monotonic=clamped + max(0, prior_clamped_non_monotonic),
+        by_source=dict(by_source),
+        focus_state_counts=dict(focus_counts),
+        baselines=final_results,
+    )
+
+
 __all__ = [
+    "evaluate_real_capture_trace",
     "run_breezebench_suite",
     "run_scenario_baseline",
 ]

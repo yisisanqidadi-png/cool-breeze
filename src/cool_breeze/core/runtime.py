@@ -1061,8 +1061,9 @@ async def run_replay_benchmark(
             ]
             if not candidates:
                 break
-            next_ts = min(candidates)
-            await clock.advance_to(next_ts)
+            next_ts = max(clock.now_ms(), min(candidates))
+            if next_ts > clock.now_ms():
+                await clock.advance_to(next_ts)
             await _settle()
             if use_l0 and due_l0 is not None and clock.now_ms() >= due_l0:
                 flushed = coalescer.flush_due(clock.now_ms())

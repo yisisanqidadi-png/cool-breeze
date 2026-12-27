@@ -77,6 +77,10 @@ class L0Config(BaseModel):
 
     window_idle_ms: int = Field(default=12_000, ge=1)
     window_max_ms: int = Field(default=30_000, ge=1)
+    # Optional extended coalescing window applied during DEEP_WORK / IN_MEETING
+    # to batch non-urgent routine updates ("不急的攒着汇总"); urgent/VIP events still fast-track at 0ms.
+    busy_window_idle_ms: int | None = Field(default=None, ge=1)
+    busy_window_max_ms: int | None = Field(default=None, ge=1)
     window_max_events: int = Field(default=20, ge=1)
     dedup_ttl_ms: int = Field(default=60_000, ge=0)
     urgent_keywords: list[str] = Field(default_factory=lambda: list(DEFAULT_URGENT_KEYWORDS))
@@ -260,6 +264,14 @@ class L0Coalescer:
     @property
     def pending_event_count(self) -> int:
         return sum(len(bucket.events) for bucket in self._buckets.values())
+
+    def _effective_window_ms(self) -> tuple[int, int]:
+        """Return `(window_idle_ms, window_max_ms)` adapted to the active focus state."""
+        if self._current_focus_state in (FocusState.DEEP_WORK, FocusState.IN_MEETING):
+            idle_ms = self._config.busy_window_idle_ms or self._config.window_idle_ms
+            max_ms = self._config.busy_window_max_ms or self._config.window_max_ms
+            return idle_ms, max_ms
+        return self._config.window_idle_ms, self._config.window_max_ms
 
     def _is_vip(self, sender: str) -> bool:
         return sender.strip().lower() in self._vip_senders_lower
@@ -505,11 +517,9 @@ class L0Coalescer:
 
         # Flush existing bucket FIRST if it is already idle-expired OR if appending `event`
         # would reach/exceed `window_max_ms`, keeping episode spans strictly bounded.
+        eff_idle_ms, eff_max_ms = self._effective_window_ms()
         if existing is not None:
-            existing_due = existing.due_ms(
-                self._config.window_idle_ms,
-                self._config.window_max_ms,
-            )
+            existing_due = existing.due_ms(eff_idle_ms, eff_max_ms)
             if event.timestamp_ms >= existing_due:
                 emitted.append(self._emit_bucket(bucket_key))
                 existing = None
@@ -588,17 +598,19 @@ class L0Coalescer:
         """Return the earliest clock timestamp (ms) when any buffered bucket becomes due."""
         if not self._buckets:
             return None
+        eff_idle_ms, eff_max_ms = self._effective_window_ms()
         return min(
-            bucket.due_ms(self._config.window_idle_ms, self._config.window_max_ms)
+            bucket.due_ms(eff_idle_ms, eff_max_ms)
             for bucket in self._buckets.values()
         )
 
     def flush_due(self, now_ms: int | None = None) -> list[EventEpisode]:
         """Flush all buckets whose idle window or max window span has elapsed by `now_ms`."""
         current_ms = self._clock.now_ms() if now_ms is None else now_ms
+        eff_idle_ms, eff_max_ms = self._effective_window_ms()
         due_items: list[tuple[int, tuple[EventSource, str]]] = []
         for key, bucket in self._buckets.items():
-            due_at = bucket.due_ms(self._config.window_idle_ms, self._config.window_max_ms)
+            due_at = bucket.due_ms(eff_idle_ms, eff_max_ms)
             if current_ms >= due_at:
                 due_items.append((due_at, key))
 

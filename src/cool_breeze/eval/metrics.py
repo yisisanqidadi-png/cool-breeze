@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,13 +31,15 @@ DEFAULT_BASELINES: tuple[BaselineId, ...] = (
 
 
 class ScenarioId(StrEnum):
-    """Five standard stress scenarios defined in BreezeBench-v1."""
+    """Standard stress scenarios in BreezeBench-v1 (S1–S5) and BreezeBench-v2 (S1–S7)."""
 
     S1_BURST_NOISE = "S1_burst_noise"
     S2_CROSS_SOURCE = "S2_cross_source_escalation"
     S3_PREEMPTION = "S3_fg_bg_preemption"
     S4_FOCUS_ETIQUETTE = "S4_focus_etiquette_cooldown"
     S5_FEEDBACK_ADAPTATION = "S5_feedback_adaptation"
+    S6_MULTIMODAL_CHAT_RULES = "S6_multimodal_chat_rules"
+    S7_ADVERSARIAL_HARD_CASES = "S7_adversarial_hard_cases"
 
 
 DEFAULT_SCENARIOS: tuple[ScenarioId, ...] = (
@@ -46,6 +49,38 @@ DEFAULT_SCENARIOS: tuple[ScenarioId, ...] = (
     ScenarioId.S4_FOCUS_ETIQUETTE,
     ScenarioId.S5_FEEDBACK_ADAPTATION,
 )
+
+V2_SCENARIOS: tuple[ScenarioId, ...] = (
+    *DEFAULT_SCENARIOS,
+    ScenarioId.S6_MULTIMODAL_CHAT_RULES,
+    ScenarioId.S7_ADVERSARIAL_HARD_CASES,
+)
+
+FailureCaseType = Literal[
+    "false_negative_interrupt",
+    "false_positive_interrupt",
+    "false_negative_defer",
+    "duplicate_spam_interrupt",
+]
+
+
+class FailureCaseRecord(BaseModel):
+    """Structured error analysis entry for honest Failure Case Analysis (Deliverable 3)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    scenario_id: ScenarioId
+    baseline: BaselineId
+    event_id: str
+    source: str
+    channel_id: str
+    failure_type: FailureCaseType
+    expected_action: str
+    actual_action: str
+    stage: str
+    adversarial_category: str = ""
+    content_preview: str
+    diagnosis: str
 
 
 def percentile_nearest_rank(values: list[float], pct: float) -> float:
@@ -216,6 +251,9 @@ class ScenarioRunResult(BaseModel):
     feedback_applied: int = Field(default=0, ge=0)
     auto_suppressed_topics: int = Field(default=0, ge=0)
     cross_source_linked_decisions: int = Field(default=0, ge=0)
+    chat_rules_applied: int = Field(default=0, ge=0)
+    l1_backend_name: str = "bilingual_lexical_v1"
+    failure_cases: list[FailureCaseRecord] = Field(default_factory=list)
     simulated_duration_ms: int = Field(default=0, ge=0)
     wall_elapsed_ms: float = Field(default=0.0, ge=0.0)
 
@@ -248,13 +286,14 @@ class BaselineSuiteSummary(BaseModel):
 
 
 class BreezeBenchSuiteReport(BaseModel):
-    """Full BreezeBench-v1 multi-scenario x multi-baseline evaluation report."""
+    """Full BreezeBench-v1 / v2 multi-scenario x multi-baseline evaluation report."""
 
     model_config = ConfigDict(frozen=True)
 
     benchmark_version: str = "BreezeBench-v1"
     execution_mode: str = "deterministic_sim"
     provider_name: str
+    l1_backend_name: str = "bilingual_lexical_v1"
     fixed_window_ms: int = Field(default=15_000, ge=1)
     local_max_concurrency: int = Field(default=1, ge=1)
     ttft_ms: float = Field(default=378.0, ge=0.0)
@@ -263,3 +302,52 @@ class BreezeBenchSuiteReport(BaseModel):
     baselines: list[BaselineId]
     runs: list[ScenarioRunResult]
     baseline_summaries: list[BaselineSuiteSummary]
+
+
+class RealCaptureBaselineResult(BaseModel):
+    """Evaluation telemetry of one baseline replayed on an unlabeled real captured trace."""
+
+    model_config = ConfigDict(frozen=True)
+
+    baseline: BaselineId
+    l1_backend_name: str = "bilingual_lexical_v1"
+    raw_events: int = Field(default=0, ge=0)
+    background_events: int = Field(default=0, ge=0)
+    focus_updates: int = Field(default=0, ge=0)
+    l0_dropped_noise: int = Field(default=0, ge=0)
+    l0_dropped_duplicates: int = Field(default=0, ge=0)
+    l0_episodes_emitted: int = Field(default=0, ge=0)
+    l1_dropped_low_score: int = Field(default=0, ge=0)
+    l1_dropped_suppressed: int = Field(default=0, ge=0)
+    l1_promoted_urgent: int = Field(default=0, ge=0)
+    llm_calls_started: int = Field(default=0, ge=0)
+    call_reduction_pct_vs_b0: float | None = None
+    total_prompt_tokens: int = Field(default=0, ge=0)
+    total_completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
+    token_savings_pct_vs_b0: float | None = None
+    l2_interrupts: int = Field(default=0, ge=0)
+    l2_deferred: int = Field(default=0, ge=0)
+    l2_silent: int = Field(default=0, ge=0)
+    deferred_flushed: int = Field(default=0, ge=0)
+    p95_decision_latency_ms: float = Field(default=0.0, ge=0.0)
+    simulated_duration_ms: int = Field(default=0, ge=0)
+
+
+class RealCaptureEvalReport(BaseModel):
+    """Anonymized real-world trace replay benchmark comparing B0..B3 on captured daily logs."""
+
+    model_config = ConfigDict(frozen=True)
+
+    trace_path: str
+    provider_name: str
+    total_events: int = Field(default=0, ge=0)
+    background_events: int = Field(default=0, ge=0)
+    focus_updates: int = Field(default=0, ge=0)
+    duration_ms: int = Field(default=0, ge=0)
+    peak_bg_events_per_min: int = Field(default=0, ge=0)
+    skipped_corrupt_lines: int = Field(default=0, ge=0)
+    clamped_non_monotonic: int = Field(default=0, ge=0)
+    by_source: dict[str, int] = Field(default_factory=dict)
+    focus_state_counts: dict[str, int] = Field(default_factory=dict)
+    baselines: list[RealCaptureBaselineResult] = Field(default_factory=list)

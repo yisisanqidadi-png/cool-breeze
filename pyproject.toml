@@ -39,6 +39,12 @@ multimodal = [
 asr = [
     "faster-whisper>=1.1.0",
 ]
+neural = [
+    "openvino>=2024.4",
+    "onnxruntime>=1.19.0",
+    "tokenizers>=0.20.0",
+    "numpy>=1.26.0",
+]
 
 [project.scripts]
 cool-breeze-demo = "cool_breeze.cli:main"

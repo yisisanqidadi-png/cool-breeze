@@ -298,6 +298,115 @@ class TraceRecorder:
         await self.stop()
 
 
+def load_jsonl_events_resilient(
+    path: str | Path,
+) -> tuple[list[RawEvent], int, int]:
+    """Load a raw live-captured JSONL trace tolerating partial lines and 1ms timestamp jitter.
+
+    Returns `(events, skipped_corrupt_lines, clamped_non_monotonic)` with strictly
+    non-decreasing timestamps ready for replay or merging.
+    """
+    file_path = Path(path)
+    parsed: list[RawEvent] = []
+    skipped_corrupt = 0
+    with file_path.open("r", encoding="utf-8", errors="ignore") as fh:
+        for raw_line in fh:
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                parsed.append(RawEvent.model_validate_json(stripped))
+            except Exception:
+                skipped_corrupt += 1
+
+    clamped = 0
+    monotonic: list[RawEvent] = []
+    prev_ts: int | None = None
+    for ev in parsed:
+        if prev_ts is not None and ev.timestamp_ms < prev_ts:
+            clamped += 1
+            ev = ev.model_copy(update={"timestamp_ms": prev_ts})
+        else:
+            prev_ts = ev.timestamp_ms
+        monotonic.append(ev)
+    return monotonic, skipped_corrupt, clamped
+
+
+def merge_and_rebase_traces(
+    input_paths: list[str | Path],
+    output_path: str | Path,
+    *,
+    max_gap_ms: int | None = 15_000,
+) -> dict[str, Any]:
+    """Merge one or more raw capture JSONL files resiliently and rebase timestamps to `t=0`.
+
+    Handles truncated trailing lines from hard process kills and minor multi-thread
+    timestamp overlaps while preserving original chronological order.
+    """
+    if max_gap_ms is not None and max_gap_ms < 0:
+        raise ValueError("max_gap_ms must be non-negative or None")
+
+    indexed_events: list[tuple[int, int, RawEvent]] = []
+    seen_ids: set[str] = set()
+    total_skipped_corrupt = 0
+    total_clamped = 0
+    seq = 0
+    for raw_p in input_paths:
+        evs, skipped, clamped = load_jsonl_events_resilient(raw_p)
+        total_skipped_corrupt += skipped
+        total_clamped += clamped
+        for ev in evs:
+            if ev.event_id in seen_ids:
+                continue
+            seen_ids.add(ev.event_id)
+            seq += 1
+            indexed_events.append((ev.timestamp_ms, seq, ev))
+
+    indexed_events.sort(key=lambda item: (item[0], item[1]))
+    ordered = [item[2] for item in indexed_events]
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not ordered:
+        out.write_text("", encoding="utf-8")
+        return {
+            "output_path": str(out),
+            "input_files": [str(p) for p in input_paths],
+            "total_events": 0,
+            "duration_ms": 0,
+            "skipped_corrupt_lines": total_skipped_corrupt,
+            "clamped_non_monotonic": total_clamped,
+            "by_source": {},
+        }
+
+    rebased: list[RawEvent] = []
+    cur_ts = 0
+    prev_raw_ts = ordered[0].timestamp_ms
+    for idx, ev in enumerate(ordered):
+        if idx > 0:
+            delta = max(0, ev.timestamp_ms - prev_raw_ts)
+            if max_gap_ms is not None and delta > max_gap_ms:
+                delta = max_gap_ms
+            cur_ts += delta
+            prev_raw_ts = ev.timestamp_ms
+        rebased.append(ev.model_copy(update={"timestamp_ms": cur_ts}))
+
+    with out.open("w", encoding="utf-8", newline="\n") as fh:
+        for ev in rebased:
+            fh.write(ev.model_dump_json() + "\n")
+
+    by_source = Counter(ev.source.value for ev in rebased)
+    return {
+        "output_path": str(out),
+        "input_files": [str(p) for p in input_paths],
+        "total_events": len(rebased),
+        "duration_ms": rebased[-1].timestamp_ms - rebased[0].timestamp_ms,
+        "skipped_corrupt_lines": total_skipped_corrupt,
+        "clamped_non_monotonic": total_clamped,
+        "by_source": dict(by_source),
+    }
+
+
 def rebase_trace_timestamps(
     input_path: str | Path,
     output_path: str | Path,
@@ -372,6 +481,8 @@ __all__ = [
     "TraceRecorder",
     "TraceRecorderConfig",
     "TraceRecorderStats",
+    "load_jsonl_events_resilient",
+    "merge_and_rebase_traces",
     "rebase_trace_timestamps",
     "summarize_trace_file",
 ]

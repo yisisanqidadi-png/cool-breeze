@@ -20,6 +20,8 @@ replay:
 l0:
   window_idle_ms: 12000
   window_max_ms: 30000
+  busy_window_idle_ms: 20000
+  busy_window_max_ms: 38000
   window_max_events: 20
   dedup_ttl_ms: 60000
   calendar_urgent_lead_ms: 900000

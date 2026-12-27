@@ -22,6 +22,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from cool_breeze.adapters.system_telemetry import NativeTelemetryProbe  # noqa: E402
+from cool_breeze.funnel.neural_backend import probe_npu_capabilities  # noqa: E402
 
 
 def main() -> None:
@@ -73,9 +74,12 @@ def main() -> None:
             "ac_plugged": snap.ac_plugged,
         },
         "optional_packages": packages,
+        "neural_l1_probe": probe_npu_capabilities(),
         "microphone_inputs": audio_devices,
         "camera_indices_opened": camera_indices,
-        "install_hint": "uv sync --extra multimodal  # (+ --extra asr for CPU faster-whisper)",
+        "install_hint": (
+            "pip install -e \".[multimodal,neural]\"  # (+ ,asr for CPU faster-whisper)"
+        ),
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
