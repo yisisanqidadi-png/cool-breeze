@@ -84,7 +84,7 @@ git push origin master
 
 - **一键体验**：选择 `S3_fg_bg_preemption` 启动回放，并在后台推理正忙时发送**左侧 P0 对话**，实时观测右侧单槽位流式抢占甘特切点；
 - **四模态 + 自然语言改规则**：选择 `S6_multimodal_chat_rules` 或 `multimodal_demo_v1`，在对话中输入“静默 #marketing-bot 30分钟”或“重点关注 支付网关”，观察规则即刻在 L0/L1 零 Token 生效与一键撤销；
-- **核心量化成果**：原版 `BreezeBench-v1 (S1–S5)` **Token -82.1%（≥80% 达标）**、`F1 = 1.00`、`FIR = 0.0%`；`BreezeBench-v2 (S1–S7)` **Token -84.3%** 含诚实 Failure Case Analysis；Intel Arc 130T 真机单槽位 `P0` 排队 **`10,498 ms → 3.0 ms`**。
+- **核心量化成果**：原版 `BreezeBench-v1 (S1–S5)` **Token -81.8%（≥80% 达标）**、`F1 = 1.00`、`FIR = 0.0%`；`BreezeBench-v2 (S1–S7)` **Token -84.0%**；Core Ultra 5 225H 真机 **Intel AI Boost NPU + Arc 130T `Qwen3-4B`** 将 `S7` 对抗集 F1 从 `0.44` 翻倍至 **`0.89`**（`P=1.00`, 0 iGPU 争抢），单槽位 `P0` 排队 **`10,498 ms → 3.0 ms`**。
 - **GitHub 源码**：https://github.com/yisisanqidadi-png/cool-breeze
 - **魔搭创空间**：https://modelscope.cn/studios/star1794/Coolbrezze
 ```

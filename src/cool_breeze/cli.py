@@ -1,4 +1,4 @@
-"""Unified `cool-breeze` CLI & headless daemon entrypoint (v0.4.0).
+"""Unified `cool-breeze` CLI & headless daemon entrypoint (v0.5.0).
 
 Subcommands:
   - `cool-breeze run`       : Headless local event-driven Personal Agent daemon (live or --sim)
@@ -7,6 +7,7 @@ Subcommands:
   - `cool-breeze dashboard` : Dual-mode FastAPI + WebSocket preemption Gantt dashboard
   - `cool-breeze record`    : Read-only anonymized trace recorder & resilient multi-day merge/rebase
   - `cool-breeze probe`     : Hardware, multimodal, Intel NPU/ONNX & local LLM endpoint readiness probe
+  - `cool-breeze mcp`       : Standard MCP JSON-RPC 2.0 stdio server for external Agent bridging
 """
 
 from __future__ import annotations
@@ -81,6 +82,7 @@ from cool_breeze.funnel.neural_backend import (
 from cool_breeze.llm.base import LLMProvider
 from cool_breeze.llm.openai_compat import OpenAICompatConfig, OpenAICompatProvider
 from cool_breeze.llm.sim_provider import ThrottledSimProvider
+from cool_breeze.mcp_server import CoolBreezeMCPServer, MCPServerConfig
 
 
 def _format_signed_pct_delta(baseline: float, current: float) -> str:
@@ -759,6 +761,18 @@ def _cmd_probe(args: argparse.Namespace) -> None:
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
+async def _run_mcp_command(args: argparse.Namespace) -> None:
+    cfg = MCPServerConfig(
+        db_path=args.db,
+        webhook_url=args.webhook_url,
+        webhook_token=args.webhook_token,
+        anonymize_ingested=not args.no_anonymize,
+        neural_model_dir=args.neural_model_dir,
+    )
+    async with CoolBreezeMCPServer(cfg) as server:
+        await server.serve_stdio()
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the unified `cool-breeze` multi-subcommand ArgumentParser."""
     repo_root = _default_repo_root()
@@ -863,6 +877,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_probe.add_argument("--neural-model-dir", type=Path, default=None)
     p_probe.add_argument("--skip-llm", action="store_true")
 
+    # 7. mcp (standard Model Context Protocol stdio bridge)
+    p_mcp = sub.add_parser(
+        "mcp",
+        help="Run standard MCP JSON-RPC 2.0 stdio server for Linger / Claude / Codex / Antigravity.",
+    )
+    p_mcp.add_argument("--db", default="data/breeze_memory.db", help="SQLite WAL+FTS5 DB path or ':memory:'.")
+    p_mcp.add_argument("--webhook-url", default=None, help="Optional loopback webhook URL for signal forwarding.")
+    p_mcp.add_argument("--webhook-token", default=None, help="Optional Bearer token for loopback webhook.")
+    p_mcp.add_argument("--no-anonymize", action="store_true", help="Disable TraceAnonymizer on ingested signals.")
+    p_mcp.add_argument("--neural-model-dir", type=Path, default=None)
+
     return parser
 
 
@@ -895,6 +920,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         asyncio.run(_run_record_command(args))
     elif cmd == "probe":
         _cmd_probe(args)
+    elif cmd == "mcp":
+        asyncio.run(_run_mcp_command(args))
     else:  # pragma: no cover
         parser.error(f"Unknown command: {cmd}")
 

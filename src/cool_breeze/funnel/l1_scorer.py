@@ -52,6 +52,9 @@ DEFAULT_URGENCY_PROTOTYPES: tuple[str, ...] = (
     "客户演示 汇报 截止 马上 尽快",
     "会议 审批 阻塞发布",
     "blocker review deadline client demo asap",
+    # 4. Hardware & physical multimodal anomalies (telemetry / voice / vision)
+    "硬件设备异常告警 指示灯报警 断电黑屏 无响应 过热宕机",
+    "hardware device failure indicator alert unresponsive power outage",
 )
 
 DEFAULT_SOURCE_PRIORS: dict[EventSource, float] = {

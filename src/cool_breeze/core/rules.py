@@ -117,6 +117,7 @@ class DynamicRuleStore:
         self._rules: dict[str, DynamicRule] = {}
         # Each undo frame stores `(before_snapshot_list_of_active_rules, label)`.
         self._undo_stack: list[tuple[list[DynamicRule], str]] = []
+        self._db_data_version: int | None = None
         if self._store is not None:
             self._load_from_db()
 
@@ -124,8 +125,25 @@ class DynamicRuleStore:
     def undo_available(self) -> bool:
         return bool(self._undo_stack)
 
+    def _sync_from_db(self) -> None:
+        """Reload active rules whenever another connection/process (e.g. MCP) writes to SQLite."""
+        if self._store is None:
+            return
+        version = int(self._store.connection.execute("PRAGMA data_version").fetchone()[0])
+        if version == self._db_data_version:
+            return
+        previous = dict(self._rules)
+        self._load_from_db()
+        if self._db_data_version is not None and self._rules != previous:
+            # Clear local undo history when an external process mutated the rule table.
+            self._undo_stack.clear()
+        self._db_data_version = version
+
     def _load_from_db(self) -> None:
         assert self._store is not None
+        self._db_data_version = int(
+            self._store.connection.execute("PRAGMA data_version").fetchone()[0]
+        )
         rows = self._store.connection.execute(
             """SELECT rule_id, kind, target, source, force_mute,
                       created_at_ms, expires_at_ms, active, note
@@ -207,6 +225,7 @@ class DynamicRuleStore:
         self._deactivate_in_db(expired)
 
     def list_active(self, now_ms: int | None = None) -> list[DynamicRule]:
+        self._sync_from_db()
         now = self._clock.now_ms() if now_ms is None else now_ms
         self._prune_expired(now)
         return sorted(self._rules.values(), key=lambda r: (r.created_at_ms, r.rule_id))
@@ -241,6 +260,7 @@ class DynamicRuleStore:
         now_ms: int | None = None,
         record_undo: bool = True,
     ) -> DynamicRule:
+        self._sync_from_db()
         cleaned = target.strip()
         if not cleaned:
             raise ValueError("Dynamic rule target cannot be empty")
@@ -291,11 +311,12 @@ class DynamicRuleStore:
         self,
         *,
         rule_id: str | None = None,
-        target: str = Field(default="", max_length=64),
+        target: str = "",
         kind: RuleKind | None = None,
         now_ms: int | None = None,
         record_undo: bool = True,
     ) -> list[DynamicRule]:
+        self._sync_from_db()
         now = self._clock.now_ms() if now_ms is None else now_ms
         self._prune_expired(now)
         matched: list[DynamicRule] = []
@@ -332,6 +353,7 @@ class DynamicRuleStore:
     def clear_all(
         self, *, now_ms: int | None = None, record_undo: bool = True
     ) -> list[DynamicRule]:
+        self._sync_from_db()
         now = self._clock.now_ms() if now_ms is None else now_ms
         self._prune_expired(now)
         removed = list(self._rules.values())
@@ -345,6 +367,7 @@ class DynamicRuleStore:
         return removed
 
     def undo_last(self, *, now_ms: int | None = None) -> tuple[bool, str, list[DynamicRule]]:
+        self._sync_from_db()
         now = self._clock.now_ms() if now_ms is None else now_ms
         if not self._undo_stack:
             return False, "当前没有可撤销的规则变更。", self.list_active(now)
@@ -360,6 +383,7 @@ class DynamicRuleStore:
         now_ms: int | None = None,
     ) -> RuleExecutionResult:
         """Apply a batch of validated `RuleAction`s atomically under one undo checkpoint."""
+        self._sync_from_db()
         now = self._clock.now_ms() if now_ms is None else now_ms
         self._prune_expired(now)
 
@@ -481,6 +505,7 @@ class DynamicRuleStore:
         now_ms: int | None = None,
     ) -> str | None:
         """Return a fast-track reason if `event` hits any active VIP or watch rule."""
+        self._sync_from_db()
         if not self._rules:
             return None
         now = event.timestamp_ms if now_ms is None else now_ms
@@ -509,6 +534,7 @@ class DynamicRuleStore:
         now_ms: int | None = None,
     ) -> str | None:
         """Check whether an `EventEpisode` matches any active VIP or watch rule."""
+        self._sync_from_db()
         if not self._rules:
             return None
         now = episode.window_end_ms if now_ms is None else now_ms
@@ -544,6 +570,7 @@ class DynamicRuleStore:
         now_ms: int | None = None,
     ) -> DynamicRule | None:
         """Return matching mute rule, respecting VIP/watch precedence & urgency=5 safety rail."""
+        self._sync_from_db()
         if not self._rules:
             return None
         now = event.timestamp_ms if now_ms is None else now_ms
@@ -595,6 +622,7 @@ class DynamicRuleStore:
         now_ms: int | None = None,
     ) -> DynamicRule | None:
         """Episode-level mute check for L1 (respects watch precedence & safety rail)."""
+        self._sync_from_db()
         if not self._rules:
             return None
         now = episode.window_end_ms if now_ms is None else now_ms
@@ -783,35 +811,47 @@ def parse_chat_rule_actions(text: str) -> list[RuleAction]:
     actions: list[RuleAction] = []
     global_ttl = _extract_ttl_minutes(raw)
 
-    # 1. Pure list/undo/clear commands (whole-message check first)
-    if re.search(
-        r"(?:撤销|回退|取消上一条|撤回).*(?:规则|设置|变更|操作)|^/undo\b|^undo\b",
-        raw,
-        re.IGNORECASE,
-    ):
-        return [RuleAction(action=RuleActionType.UNDO_LAST, reason="chat_undo")]
+    # Guard against benign/explanatory interrogative questions BEFORE any destructive
+    # mutation checks (e.g., "是否清空所有规则？", "为什么要撤销上一条规则？").
+    looks_interrogative = (
+        raw.endswith(("?", "？"))
+        or bool(
+            re.search(
+                r"(?:^|[，,；;\s])(?:为什么|为啥|怎么|如何|有没有|是否|是不是|能否|能不能|要不要|会不会|刚才谁|谁找)",
+                raw,
+            )
+        )
+        or bool(re.search(r"(?:了吗|了没|吗|呢)[？?]?$", raw))
+    )
 
-    if re.search(
-        r"(?:清空|重置|删除全部|取消所有|清除所有).*(?:规则|屏蔽|静默|自定义)|^/clear\b",
-        raw,
-        re.IGNORECASE,
-    ):
-        return [RuleAction(action=RuleActionType.CLEAR_RULES, reason="chat_clear")]
-
+    # Read-only rule list queries are always safe even when phrased as questions.
     if re.search(
         r"(?:查看|列出|看看|显示|有哪些|目前有什么|当前有什么).*(?:规则|屏蔽|静默|关注|vip)|^/rules\b|\blist\s+rules\b",
         raw,
         re.IGNORECASE,
-    ) and not re.search(r"屏蔽|静默|静音|关注|提权|设为|切换|取消|恢复|删除", raw):
+    ) and not re.search(r"屏蔽|静默|静音|关注|提权|设为|切换|取消|恢复|删除|清空|重置", raw):
         return [RuleAction(action=RuleActionType.LIST_RULES, reason="chat_list")]
 
-    # Guard against benign interrogative Q&A ("刚才谁找我了？", "为什么系统忽略了那条告警？",
-    # "刚才群里提到支付网关了吗？", "怎么恢复昨天的构建？") unless an explicit command verb is present.
-    looks_interrogative = (
-        raw.endswith(("?", "？"))
-        or bool(re.search(r"(?:^|[，,；;\s])(?:为什么|为啥|怎么|如何|有没有|是否|是不是|刚才谁|谁找)", raw))
-        or bool(re.search(r"(?:了吗|了没|吗|呢)[？?]?$", raw))
-    )
+    # 1. Pure undo/clear commands (only when NOT an explanatory/confirmation question)
+    if not looks_interrogative:
+        if re.search(
+            r"(?:撤销|回退|取消上一条|撤回).*(?:规则|设置|变更|操作)|^/undo\b|^undo\b",
+            raw,
+            re.IGNORECASE,
+        ):
+            return [RuleAction(action=RuleActionType.UNDO_LAST, reason="chat_undo")]
+
+        if re.search(
+            r"(?:清空|重置|删除全部|取消所有|清除所有).*(?:规则|屏蔽|静默|自定义)|^/clear\b",
+            raw,
+            re.IGNORECASE,
+        ):
+            return [RuleAction(action=RuleActionType.CLEAR_RULES, reason="chat_clear")]
+    elif re.match(r"^/(?:undo|clear)\b", raw, re.IGNORECASE):
+        if raw.lower().startswith("/undo"):
+            return [RuleAction(action=RuleActionType.UNDO_LAST, reason="chat_undo")]
+        return [RuleAction(action=RuleActionType.CLEAR_RULES, reason="chat_clear")]
+
     has_explicit_imperative = bool(
         re.search(
             r"(?:^/|请帮我|帮我|给我|把|将|以后|接下来|从现在起|务必|只要|重点关注|特别关注|静默|静音|屏蔽|取消屏蔽|取消静默|取消关注|撤销规则|设为\s*vip|加为\s*vip|切到|切换(?:到|为)?|进入(?:深度|专注|开会))",
@@ -820,6 +860,11 @@ def parse_chat_rule_actions(text: str) -> list[RuleAction]:
         )
     )
     if looks_interrogative and not has_explicit_imperative:
+        return []
+    # Never let an explanatory question starting with 为什么/是否/能否 trigger destructive mutations
+    if looks_interrogative and re.search(
+        r"(?:^|[，,；;\s])(?:为什么|为啥|是否|是不是|能否|能不能|要不要|会不会)", raw
+    ):
         return []
 
     clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(raw) if c.strip()]

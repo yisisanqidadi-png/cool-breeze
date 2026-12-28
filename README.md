@@ -3,19 +3,19 @@
 **Calm Intelligence Under High-Frequency Noise**  
 *低并发本地模型下的事件驱动 Personal Agent 框架与高频信号处理（ModelScope AIHT2027 Track 5.1）*
 
-[![Version: v0.4.1](https://img.shields.io/badge/Version-v0.4.1-0EA5E9)](pyproject.toml)
+[![Version: v0.5.0](https://img.shields.io/badge/Version-v0.5.0-0EA5E9)](pyproject.toml)
 [![CI](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml/badge.svg)](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 [![Track: AIHT2027 5.1](https://img.shields.io/badge/ModelScope-AIHT2027%20Track%205.1-624AFF)](https://modelscope.cn/)
-[![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T-0071C5)](https://www.intel.com/)
-[![Tests: 263 passed](https://img.shields.io/badge/Tests-263%20passed-22C55E)](tests/)
+[![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T%20%2B%20NPU-0071C5)](https://www.intel.com/)
+[![Tests: 314 passed](https://img.shields.io/badge/Tests-314%20passed-22C55E)](tests/)
 [![ModelScope Studio](https://img.shields.io/badge/ModelScope-Live%20Studio-624AFF)](https://modelscope.cn/studios/star1794/Coolbrezze)
 
 > **GitHub 仓库**: [https://github.com/yisisanqidadi-png/cool-breeze](https://github.com/yisisanqidadi-png/cool-breeze)  
 > **魔搭社区（ModelScope）在线创空间**: [https://modelscope.cn/studios/star1794/Coolbrezze](https://modelscope.cn/studios/star1794/Coolbrezze)（零 GPU 实时抢占甘特看板 · 支持 `S1`–`S7` + 四模态 + Chat 动态规则）  
-> **1 页开题 Proposal**: [docs/PROPOSAL_AIHT2027_5_1.md](docs/PROPOSAL_AIHT2027_5_1.md) · **3 分钟演示脚本**: [docs/DEMO_VIDEO_SCRIPT.md](docs/DEMO_VIDEO_SCRIPT.md) · **外部 Agent 桥接**: [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)  
-> **基准报告**: [BreezeBench-v1 (S1–S5)](docs/BREEZEBENCH_V1_REPORT.md) · [BreezeBench-v2 (S1–S7 + Failure Case Analysis + Real 2-Day Capture)](docs/BREEZEBENCH_V2_REPORT.md)  
+> **1 页开题 Proposal**: [docs/PROPOSAL_AIHT2027_5_1.md](docs/PROPOSAL_AIHT2027_5_1.md) · **3 分钟演示脚本**: [docs/DEMO_VIDEO_SCRIPT.md](docs/DEMO_VIDEO_SCRIPT.md) · **MCP & Linger 桥接**: [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)  
+> **实机与基准报告**: [BreezeBench-v1 (S1–S5)](docs/BREEZEBENCH_V1_REPORT.md) · [BreezeBench-v2 (S1–S7 + NPU 消融 + 两日真实轨迹)](docs/BREEZEBENCH_V2_REPORT.md) · [v0.5 NPU+Arc 130T 异构真机 S7 实证](docs/REAL_HARDWARE_V05_REPORT.md)  
 > **AIHT2027 报名材料速查包**: [docs/REGISTRATION_KIT.md](docs/REGISTRATION_KIT.md) · **v0.4 规范**: [docs/V04_SPEC.md](docs/V04_SPEC.md)
 
 ---
@@ -31,14 +31,15 @@
 2. **Windows 本地自用与外部 Agent 护盾模式（Windows Self-Use & External Bridge）**：  
    通过统一 `cool-breeze` CLI、可插拔四模态只读适配器、Chat 自然语言动态规则引擎、双模式 FastAPI/WebSocket 实时甘特看板与本地 Webhook 桥接，既可独立本地自用，也可零侵入前置服务于外部 Personal Agent（如 Simplex AI Linger）。
 
-### `v0.4.0` 核心能力矩阵（对齐 AIHT2027 Track 5.1 全部验收项）
+### `v0.5.0` 核心能力矩阵（对齐 AIHT2027 Track 5.1 全部验收项 + 异构真机实证 + MCP 标准桥接）
 
-- **低并发全漏斗与流式协作抢占内核**：`EventBus` → `L0Coalescer`（0-Token 去噪/去重/硬规则快通 + **专注态自适应长滑窗 `20s/38s`**）→ `L1Scorer`（`< 1ms` CPU/NPU 零显存争抢四分量语义初筛 + **`2B-Lite` 可选 `[neural]` OpenVINO NPU → ONNX CPU INT8 → 词法三层降级后端**）→ `L2Decider`（紧凑跨源记忆注入、实体边界因果升级、专注态礼仪与冷却防刷屏）→ `PreemptivePool`（`P0 > P1 > P2 > P3` 实时流式取消抢占、防饥饿提权与 Token 预算背压）。
-- **Chat 自然语言动态规则定制与实况接地**：P0 对话实时接地当前专注态、活跃规则、近期工作记忆与延后队列；支持双轨解析自然语言指令（如“接下来 30 分钟静默 #marketing-bot，重点关注 客户演示”），写入 SQLite `dynamic_rules` 即刻生效于 L0/L1，支持一键撤销（`/api/rules/undo`）并内置 **`urgency=5` 安全护栏**防止软静音漏掉真故障。
+- **低并发全漏斗与流式协作抢占内核**：`EventBus` → `L0Coalescer`（0-Token 去噪/去重/硬规则快通 + **专注态自适应长滑窗 `20s/38s`**）→ `L1Scorer`（`< 1ms` CPU/NPU 零显存争抢四分量语义初筛 + **`2B-Lite` 实机已验证 `[neural]` OpenVINO Intel AI Boost NPU `4.4–6.0ms` → ONNX CPU INT8 `1.9ms` → 词法三层降级后端**）→ `L2Decider`（紧凑跨源记忆注入、实体边界因果升级、防跨源记忆污染、专注态礼仪与冷却防刷屏）→ `PreemptivePool`（`P0 > P1 > P2 > P3` 实时流式取消抢占、防饥饿提权与 Token 预算背压）。
+- **Chat 自然语言动态规则定制与标准化 MCP 桥接（`cool-breeze mcp`）**：P0 对话实时接地当前专注态、活跃规则、近期工作记忆与延后队列；双轨解析自然语言指令持久化至 SQLite `dynamic_rules` 即刻生效于 L0/L1，支持一键撤销与 **`urgency=5` 安全护栏**；内置零额外依赖 **MCP JSON-RPC 2.0 `stdio` 服务端**（5 Tools + 2 Resources），让 Linger / Claude Desktop / Codex / Antigravity 零胶水直连。
 - **四模态双模式适配器与严格隐私守卫**：覆盖 **① 办公文本与工作区/Git**（IM/邮件/日历/Watchdog/Win32 专注态）、**② 宿主机设备遥测**（`device_telemetry`，零依赖 Win32 `ctypes`/procfs 1Hz 死区采样）、**③ 环境语音 VAD/可选 CPU ASR**（`audio_voice`）、**④ 桌面摄像头帧差与智能眼镜视觉协议**（`camera_vision`）；全部支持真机与回放双模式，绝不 Hook QQ/微信，绝不落盘原始音视频帧或原始窗口标题。
-- **`BreezeBench-v1 / v2` 消融基准与真实两日采集验证**：
-  - 原版未改动的 `BreezeBench-v1`（`S1`–`S5`）达成 **`B3` Token 节省 `-82.1%`（≥ 80% 硬指标）**、调用压缩 **`-85.0%`**、`F1 = 1.00`、`FIR = 0.0%`；
-  - 扩展 `BreezeBench-v2`（新增 `S6` 四模态 + Chat 动态规则与 `S7` 对抗性硬例）达成全 7 场景 **Token `-84.3%`** 并输出 **5 例诚实 Failure Case Analysis**；
+- **`BreezeBench-v1 / v2` 与 Core Ultra 5 225H（NPU + Arc 130T）异构真机实证**：
+  - 原版未改动的 `BreezeBench-v1`（`S1`–`S5`）达成 **`B3` Token 节省 `-81.8%`（≥ 80% 硬指标）**、调用压缩 **`-85.0%`**、`F1 = 1.00`、`FIR = 0.0%`；
+  - 扩展 `BreezeBench-v2`（全 7 场景 `S1`–`S7`）达成 **Token `-84.0%`**；启用真机 **Intel AI Boost NPU (`bge-small-zh-v1.5`)** 将 S7 零词法重叠口语急事 L1 漏报由 **`2 → 0`（L1 急事召回 100%）** 且保持 **0% Arc 130T iGPU 显存争抢**；
+  - 真机异构四臂实证（[REAL_HARDWARE_V05_REPORT.md](docs/REAL_HARDWARE_V05_REPORT.md)）：`Intel AI Boost NPU (6.0ms)` + `Arc 130T Qwen3-4B (TTFT 406ms)` 将 `S7` 对抗集急事 **`F1` 从 `0.44` 翻倍提升至 `0.89`**（`Precision = 1.00`, `FP 2 → 0`, `FN 3 → 1`, 动作准确率 `91.7%`, `0` 噪声穿透）；
   - 在 825 条本机真实两日桌面采集轨迹上，`B3` 将 `272` 次日常文件变动引发的 `59,237` 无效 Token 降至 **`0`（`-100.0%`）**，`161` 次 `deep_work` 期间 **`0` 误打断**。
 
 ---
@@ -131,11 +132,23 @@ flowchart TD
 | 评测套件 & 基线（微平均汇总，`concurrency=1`） | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | FIR | P0 P95 | GT 急事 P95 | 云溢流 / 隐私泄漏 |
 | :--- | ---: | ---: | :---: | ---: | ---: | ---: | :---: |
 | **v1 (`S1–S5`) · B0 Naive FIFO** | `633` | `124,331` | `0.75 / 0.88 / 0.81` | `0.9%` | `590,495 ms` | `727,974 ms` | `0.0% / 0` |
-| **v1 (`S1–S5`) · B3 Cool Breeze (Full Local)** | **`95 (-85.0%)`** | **`22,298 (-82.1%)`** | **`1.00 / 1.00 / 1.00`** | **`0.0%`** | **`2,651 ms`** | **`4,202 ms`** | **`0.0% / 0`** |
-| **v1 (`S1–S5`) · B4 Hybrid Spillover (Opt)** | `89 (-85.9%)` | `20,884 (-83.2%)` | `1.00 / 1.00 / 1.00` | `0.0%` | `2,651 ms` | `4,202 ms` | `10.1% / 0` |
+| **v1 (`S1–S5`) · B3 Cool Breeze (Full Local)** | **`95 (-85.0%)`** | **`22,677 (-81.8%)`** | **`1.00 / 1.00 / 1.00`** | **`0.0%`** | **`2,651 ms`** | **`4,219 ms`** | **`0.0% / 0`** |
+| **v1 (`S1–S5`) · B4 Hybrid Spillover (Opt)** | `89 (-85.9%)` | `21,233 (-82.9%)` | `1.00 / 1.00 / 1.00` | `0.0%` | `2,651 ms` | `4,219 ms` | `10.1% / 0` |
 | **v2 (`S1–S7`) · B0 Naive FIFO** | `840` | `165,729` | `0.75 / 0.81 / 0.78` | `0.8%` | `590,495 ms` | `619,175 ms` | `0.0% / 0` |
-| **v2 (`S1–S7`) · B3 Cool Breeze (Full Local)** | **`114 (-86.4%)`** | **`26,090 (-84.3%)`** | **`0.92 / 0.88 / 0.90`** | **`0.3%`** | **`2,651 ms`** | **`4,199 ms`** | **`0.0% / 0`** |
+| **v2 (`S1–S7`) · B3 Cool Breeze (Lexical)** | **`114 (-86.4%)`** | **`26,538 (-84.0%)`** | **`0.92 / 0.88 / 0.90`** | **`0.3%`** | **`2,651 ms`** | **`4,216 ms`** | **`0.0% / 0`** |
+| **v2 (`S1–S7`) · B3 + Intel AI Boost NPU** | **`123 (-85.4%)`** | **`28,627 (-82.7%)`** | **`S7 L1 漏报 2→0`** | **`0.3%`** | **`2,651 ms`** | **`4,216 ms`** | **`0.0% / 0`** |
 | **真实两日采集（825 条, 62 bg/min）· B0 → B3** | **`272 → 0 (-100%)`** | **`59,237 → 0 (-100%)`** | `161 deep_work / 0 误打断` | **`0.0%`** | — | — | **`0.0% / 0`** |
+
+### C. Core Ultra 5 225H 真机异构四臂实证（Intel AI Boost NPU + Arc 130T `Qwen3-4B` on `S7`）
+
+完整真机逐条推理日志见 [docs/REAL_HARDWARE_V05_REPORT.md](docs/REAL_HARDWARE_V05_REPORT.md)：
+
+| 真机异构对照臂（`S7` 7 例对抗硬例 + 5 例背景噪声） | L1 硬件设备 (均耗时) | L1 急事召回 | 噪声穿透 L2 | L2 真机 TTFT | 急事 P / R / **F1** | FN / FP | 0 iGPU 争抢 |
+| :--- | :--- | :---: | :---: | ---: | :---: | :---: | :---: |
+| `lexical_sim`（零依赖基线） | `cpu_lexical` (`0.28 ms`) | `60.0%` | `0` | `915.2 ms` (sim) | `0.50 / 0.40 /` **`0.44`** | `3 / 2` | `True` |
+| `neural_sim`（真机 NPU + 仿真 L2） | **`Intel NPU`** (`4.41 ms`) | **`100.0%`** | `0` | `869.9 ms` (sim) | `0.50 / 0.40 /` **`0.44`** | `3 / 2` | **`True`** |
+| `lexical_live_llm`（词法 L1 + 真机 Arc 130T） | `cpu_lexical` (`0.27 ms`) | `60.0%` | `0` | `559.2 ms` (real) | **`1.00`** `/ 0.40 /` **`0.57`** | `3 /` **`0`** | **`True`** |
+| **`neural_live_llm`（真机 NPU + 真机 Arc 130T）** | **`Intel NPU`** (`6.02 ms`) | **`100.0%`** | **`0`** | **`406.1 ms`** (real) | **`1.00 / 0.80 / 0.89`** | **`1 / 0`** | **`True`** |
 
 > **诚实边界说明**：`S7_adversarial_hard_cases` 刻意保留了 3 例零词法重叠口语急事漏报（FN）与 2 例反讽/历史复盘误报（FP），详见 [BREEZEBENCH_V2_REPORT.md §3](docs/BREEZEBENCH_V2_REPORT.md) Failure Case Analysis。
 
@@ -169,7 +182,10 @@ uv run cool-breeze bench --suite v2 --ablate-neural --output-md docs/BREEZEBENCH
 uv run cool-breeze record --watch . --telemetry --out-dir data/captures
 uv run cool-breeze record --merge data/captures/capture_day1.jsonl data/captures/capture_day2.jsonl --rebase-out data/captures/rebased_merged.jsonl
 
-# 7. 运行 520 条 4 路突发抢占快速对比（兼容旧版 cool-breeze-demo）
+# 7. 启动标准 MCP Server（零胶水直连 Linger / Claude Desktop / Codex / Antigravity）
+uv run cool-breeze mcp --db data/breeze_memory.db --webhook-url http://127.0.0.1:8765/events
+
+# 8. 运行 520 条 4 路突发抢占快速对比（兼容旧版 cool-breeze-demo）
 uv run cool-breeze replay --config configs/replay_sim.yaml
 ```
 
@@ -192,8 +208,9 @@ cool-breeze/
 │   ├── V04_SPEC.md                  # v0.4 验收规范与 AIHT2027 Track 5.1 对齐矩阵
 │   ├── ARCHITECTURE.md              # 详细架构、漏斗公式、抢占时序与存储设计
 │   ├── INTEGRATION_GUIDE.md         # Linger / 外部 Agent 零侵入桥接与 NPU 部署指南
-│   ├── BREEZEBENCH_V1_REPORT.md     # BreezeBench-v1 (S1–S5) 全量消融报告 (Token -82.1%)
-│   ├── BREEZEBENCH_V2_REPORT.md     # BreezeBench-v2 (S1–S7) + Failure Case + 真实两日轨迹报告
+│   ├── BREEZEBENCH_V1_REPORT.md     # BreezeBench-v1 (S1–S5) 全量消融报告 (Token -81.8%)
+│   ├── BREEZEBENCH_V2_REPORT.md     # BreezeBench-v2 (S1–S7) + 真机 NPU 消融 + 两日真实轨迹报告
+│   ├── REAL_HARDWARE_V05_REPORT.md  # Core Ultra 5 225H (NPU + Arc 130T Qwen3-4B) S7 四臂异构真机实证
 │   └── REGISTRATION_KIT.md          # ModelScope AIHT2027 参赛报名与简介速查包
 ├── configs/
 │   ├── local_ai_pc_225h.yaml        # Intel Core Ultra 5 225H + Arc 130T + 四模态配置
@@ -205,7 +222,8 @@ cool-breeze/
 │   └── breezebench_v2/              # S1–S7 含四模态 Chat 规则与对抗硬例轨迹
 ├── scripts/                         # 便捷独立脚本（全部能力已收编至 cool-breeze CLI）
 ├── src/cool_breeze/
-│   ├── cli.py                       # 统一 cool-breeze CLI & 无头守护进程入口
+│   ├── cli.py                       # 统一 7 合 1 cool-breeze CLI & 无头守护进程入口
+│   ├── mcp_server.py                # 零额外依赖标准 MCP JSON-RPC 2.0 stdio 桥接服务端 (5 Tools + 2 Resources)
 │   ├── core/                        # schemas, memory_types, clock, bus, rules, runtime
 │   ├── funnel/                      # l0_coalescer, l1_scorer, neural_backend (2B-Lite), l2_decider
 │   ├── scheduler/                   # priority_queue, preemptive_pool
@@ -214,7 +232,7 @@ cool-breeze/
 │   ├── eval/                        # BreezeBench-v1/v2 场景、指标、Failure Analysis 与真实回放
 │   ├── adapters/                    # 四模态只读适配器（专注态/工作区/遥测/语音/视觉/Webhook/脱敏录制）
 │   └── web/                         # FastAPI + WebSocket 双模式实时抢占甘特看板与规则面板
-└── tests/                           # 263 项全覆盖单元、抢占、记忆、规则、四模态、安全加固、CLI、创空间与评测回归测试
+└── tests/                           # 314 项全覆盖单元、抢占、记忆、规则、四模态、MCP、异构真机脚本与安全加固回归测试
 ```
 
 ---
@@ -227,9 +245,10 @@ cool-breeze/
 | **Sprint 1 (`v0.2`)** | 已完成 | L1 四分量轻量初筛、SQLite WAL+FTS5 双层记忆/冷却/延后回滚、L2 跨源升级 |
 | **Sprint 2 (`v0.3`)** | 已完成 | `BreezeBench-v1`（`S1`–`S5` × `B0`–`B4`）全量消融与隐私传递污点隔离 |
 | **Sprint 3 Step 1–2** | 已完成 | 零侵入 Win32 专注态/工作区/Webhook 采集录制、双模式 FastAPI+WS 实时抢占甘特看板 |
-| **v0.4 Step 1–4** | **已完成** | P0 实况接地 + Chat 自然语言动态规则 + 四模态双模式适配器 + 原版 `S1–S5` **-82.1% Token** + `2B-Lite` 三层神经 L1 + `BreezeBench-v2`（`S6/S7`/Failure Analysis/825 条真实轨迹）+ 统一 `cool-breeze` CLI & Linger 桥接文档 |
+| **v0.4 Step 1–4** | **已完成** | P0 实况接地 + Chat 自然语言动态规则 + 四模态双模式适配器 + 原版 `S1–S5` **-81.8% Token** + `2B-Lite` 三层神经 L1 + `BreezeBench-v2`（`S6/S7`/Failure Analysis/825 条真实轨迹）+ 统一 `cool-breeze` CLI & Linger 桥接文档 |
 | **v0.4 Step 5（参赛发布包）** | **已完成** | 1 页 AIHT2027 开题 Proposal、魔搭创空间（S1–S7 + 四模态即点即播）& `BreezeBench-v2` 数据集 Card、3 分钟演示视频分镜脚本与双平台互链清单 |
-| **v0.4.1（全面审计加固）** | **已完成** | 修复全仓 6 项 P0 + 核心 P1/P2 隐患：创空间跨站 iframe 会话（Header+WS 令牌）与无状态 `/api/health`、XSS/CSRF/隐私脱敏加固、规则作用域与 L1/L2 护栏、NPU 静态形状与降级、CLI 回调与多模态线程安全（263 项测试全绿） |
+| **v0.4.1（全面审计加固）** | **已完成** | 修复全仓 6 项 P0 + 核心 P1/P2 隐患：创空间跨站 iframe 会话与无状态 `/api/health`、Gradio/FC 探活兼容、XSS/CSRF/隐私脱敏加固、规则作用域、调度池与 SQLite FTS5 边界 |
+| **v0.5.0（异构真机实证 & MCP 桥接）** | **已完成** | Core Ultra 5 225H 真机跑通 **Intel AI Boost NPU (`bge-small-zh-v1.5`, 4.4–6.0ms, S7 L1 漏报 `2→0`) + Arc 130T `Qwen3-4B` (S7 急事 F1 `0.44→0.89`, `P=1.00`, `FP 2→0`, 0% iGPU 争抢)**；新增零额外依赖 **`cool-breeze mcp`** 标准桥接（5 Tools + 2 Resources，314 项测试全绿） |
 
 ---
 

@@ -1,7 +1,7 @@
 # Cool Breeze 外部 Agent 桥接与部署集成指南（Integration & Linger Bridge Guide）
 
-> **适用版本**: `Cool Breeze v0.4.0`（ModelScope AIHT2027 Track 5.1）  
-> **设计哲学**: **零侵入解耦桥接（Zero-Invasive Decoupled Bridge）**——Cool Breeze 作为前置高频信号漏斗与低并发认知护盾独立运行，通过标准 HTTP Webhook、WebSocket/REST API 与 OpenAI-Compatible 协议与外部 Personal Agent（如 Simplex AI **Linger**）、CI/CD 管道及穿戴式设备解耦协作，无需修改上游 Agent 内核源码。
+> **适用版本**: `Cool Breeze v0.5.0`（ModelScope AIHT2027 Track 5.1）  
+> **设计哲学**: **零侵入解耦桥接（Zero-Invasive Decoupled Bridge）**——Cool Breeze 作为前置高频信号漏斗与低并发认知护盾独立运行，通过标准 **MCP (`stdio` JSON-RPC 2.0)**、HTTP Webhook、WebSocket/REST API 与 OpenAI-Compatible 协议与外部 Personal Agent（如 Simplex AI **Linger**、Claude Desktop、OpenAI Codex、Antigravity）、CI/CD 管道及穿戴式设备解耦协作，无需修改上游 Agent 内核源码。
 
 ---
 
@@ -149,9 +149,44 @@ async def main() -> None:
 
 ---
 
-## 4. 硬件与本地推理后端最佳实践（Intel Core Ultra 5 225H + Arc 130T + AI Boost NPU）
+## 4. 桥接模式三：标准化 MCP Server 零胶水直连（`cool-breeze mcp` · v0.5.0 新增）
 
-### 4.1 `llama.cpp` Vulkan 单槽位启动命令（Arc 130T 16GB iGPU）
+Cool Breeze 内置零额外依赖的 **Model Context Protocol（MCP `2024-11-05` / `2025-03-26`）JSON-RPC 2.0 `stdio` 服务端**（`src/cool_breeze/mcp_server.py`），直接对接共享的 SQLite WAL+FTS5 数据库（`data/breeze_memory.db`），让 **Linger / Claude Desktop / OpenAI Codex / Antigravity / Cursor** 无需编写任何胶水代码即可调用 Cool Breeze 的 5 项标准工具与 2 项只读资源：
+
+| MCP 能力类型 | 名称 / URI | 职责与安全护栏 |
+| :--- | :--- | :--- |
+| **Tool** | `get_focus_and_status` | 读取当前专注态、活跃规则列表、延后队列计数、近期记忆摘要与可选 NPU/硬件探针 |
+| **Tool** | `list_deferred_alerts` | 预览（`flush_now=false`）或原子提取（`flush_now=true`）专注期延后提醒 |
+| **Tool** | `search_working_memory` | 按中英关键词/实体检索 SQLite FTS5 跨源工作记忆（附 `privacy_sensitive` 标记） |
+| **Tool** | `manage_dynamic_rules` | 执行自然语言动态规则指令（`apply_nl` / `list` / `undo` / `remove` / `clear`），完整继承疑问句守卫、子句级 `force_mute` 与 `urgency=5` 护栏 |
+| **Tool** | `ingest_external_signal` | 安全注入外部信号并自动经 `TraceAnonymizer` 脱敏，拒绝伪造 `fg_chat`，强制音视频隐私标记并仅允许回环 Webhook 转发（防 SSRF） |
+| **Resource** | `cool-breeze://status/live` | 实时专注态、记忆与延后队列 JSON 快照 |
+| **Resource** | `cool-breeze://rules/active` | 当前生效动态规则与撤销状态 JSON |
+
+### 开箱即用 `mcpServers` 客户端配置（可直接粘贴）
+
+```json
+{
+  "mcpServers": {
+    "cool-breeze": {
+      "command": "cool-breeze",
+      "args": [
+        "mcp",
+        "--db", "data/breeze_memory.db",
+        "--webhook-url", "http://127.0.0.1:8765/events"
+      ]
+    }
+  }
+}
+```
+
+> 也可直接通过 `python -m cool_breeze.mcp_server` 启动；所有 JSON-RPC 帧走 `stdout`、绝不打印杂散日志，完整兼容 Windows `ProactorEventLoop` 与 UTF-8 中文载荷。
+
+---
+
+## 5. 硬件与本地推理后端最佳实践（Intel Core Ultra 5 225H + Arc 130T + AI Boost NPU）
+
+### 5.1 `llama.cpp` Vulkan 单槽位启动命令（Arc 130T 16GB iGPU）
 
 ```powershell
 # 规避旧版 Intel Arc Vulkan 驱动 coopmat 批处理数值异常，并锁死单槽位 -np 1
@@ -161,18 +196,23 @@ D:\魔搭\runtime\llama-vulkan\llama-server.exe `
   --host 127.0.0.1 --port 8080 -ngl 99 -fa on -np 1
 ```
 
-### 4.2 启用 `2B-Lite` 神经 L1（OpenVINO NPU / ONNX CPU INT8）
+### 5.2 启用 `2B-Lite` 神经 L1（OpenVINO Intel AI Boost NPU / ONNX CPU INT8）
 
 ```bash
 # 1. 安装可选 [neural] 依赖（不影响零 GPU 创空间容器的轻量化主依赖）
 pip install -e ".[neural]"
 
-# 2. 将 BAAI/bge-small-zh-v1.5（OpenVINO IR .xml/.bin 或 ONNX + tokenizer.json）放入：
-#    models/bge-small-zh-v1.5/
+# 2. 将 BAAI/bge-small-zh-v1.5（FP32 model.onnx + 可选 model_quantized.onnx + tokenizer.json）放入：
+#    models/bge-small-zh-v1.5/ （或设置环境变量 COOL_BREEZE_MODEL_DIR）
 
 # 3. 探针核验 NPU 与本地 LLM 连通性（严格不碰 GPU/DML，零显存争抢）
 cool-breeze probe --neural-model-dir models/bge-small-zh-v1.5
 
-# 4. 一键运行词法 vs 神经 L1 全量消融对比
+# 4. 一键运行词法 vs 神经 L1 全量消融对比与真机异构 S7 四臂验证
 cool-breeze bench --suite v2 --ablate-neural --neural-model-dir models/bge-small-zh-v1.5
+python scripts/verify_live_s7_adversarial.py --arms lexical_sim neural_sim lexical_live_llm neural_live_llm --neural-model-dir models/bge-small-zh-v1.5 --launch-llama-server --llama-server-bin D:\魔搭\runtime\llama-vulkan\llama-server.exe --model-path D:\魔搭\models\Qwen3-4B-Instruct-2507-Q4_K_M.gguf
 ```
+
+> **Windows Intel AI Boost NPU 实机工程避坑记录**：
+> 1. **NPU 优先加载 FP32 `model.onnx`（自动编译为原生 NPU FP16，`4.4–6.0 ms`）**：实测 Optimum 动态 QDQ uint8 量化模型（`model_quantized.onnx`）在 Intel NPU 上会出现余弦相似度坍缩至 `~0.93` 且耗时劣化 11×（`52ms`），而在 ONNX Runtime CPU 上 INT8 精度完全正常（`1.9ms`）；`NeuralEmbeddingBackend` 已自动按 Tier 分别优选 `model.onnx`（NPU）与 `model_quantized.onnx`（CPU）。
+> 2. **驱动版本与 OpenVINO ABI 对齐**：若 Windows Intel AI Boost 驱动为 2024 年版本（如 `32.0.100.3103`），推荐安装 `openvino==2024.6.0`（可即时识别 `NPU` 设备）；新版 OpenVINO 2026+ 需配合更新后的 2025/2026 NPU 驱动，否则会自动安全降级至 Tier 2 `onnx_cpu`。

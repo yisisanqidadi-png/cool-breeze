@@ -61,7 +61,7 @@ class NeuralEmbeddingConfig(BaseModel):
     max_length: int = Field(default=128, ge=16, le=512)
     pooling: Literal["cls", "mean"] = "cls"
     cache_size: int = Field(default=1024, ge=16)
-    cosine_floor: float = Field(default=0.30, ge=0.0, lt=1.0)
+    cosine_floor: float = Field(default=0.35, ge=0.0, lt=1.0)
 
 
 class NeuralBackendInfo(BaseModel):
@@ -115,6 +115,7 @@ def _discover_model_artifacts(model_dir: str | Path | None) -> dict[str, Path | 
             "model_dir": None,
             "tokenizer": None,
             "openvino_ir": None,
+            "npu_onnx_model": None,
             "onnx_model": None,
         }
 
@@ -138,7 +139,7 @@ def _discover_model_artifacts(model_dir: str | Path | None) -> dict[str, Path | 
                 openvino_ir = xml_p
                 break
 
-    onnx_candidates = [
+    onnx_cpu_candidates = [
         chosen_dir / "model_int8.onnx",
         chosen_dir / "model_quantized.onnx",
         chosen_dir / "onnx" / "model_quantized.onnx",
@@ -147,7 +148,7 @@ def _discover_model_artifacts(model_dir: str | Path | None) -> dict[str, Path | 
         chosen_dir / "onnx" / "model.onnx",
     ]
     onnx_model: Path | None = None
-    for onnx_p in onnx_candidates:
+    for onnx_p in onnx_cpu_candidates:
         if onnx_p.is_file():
             onnx_model = onnx_p
             break
@@ -156,10 +157,32 @@ def _discover_model_artifacts(model_dir: str | Path | None) -> dict[str, Path | 
             onnx_model = onnx_p
             break
 
+    # Intel AI Boost NPU compiles FP32/FP16 ONNX natively (~4.6ms, exact cosine match);
+    # keep dynamic-QDQ uint8 quantized ONNX (`model_quantized.onnx` / `model_int8.onnx`)
+    # strictly CPU-only so NPU never silently collapses cosine separation (~0.93).
+    npu_onnx_candidates = [
+        chosen_dir / "model.onnx",
+        chosen_dir / "onnx" / "model.onnx",
+        chosen_dir / "model_fp16.onnx",
+        chosen_dir / "onnx" / "model_fp16.onnx",
+    ]
+    npu_onnx_model: Path | None = None
+    for onnx_p in npu_onnx_candidates:
+        if onnx_p.is_file():
+            npu_onnx_model = onnx_p
+            break
+    if npu_onnx_model is None:
+        for onnx_p in sorted(chosen_dir.glob("*.onnx")):
+            low_name = onnx_p.name.lower()
+            if "quant" not in low_name and "int8" not in low_name:
+                npu_onnx_model = onnx_p
+                break
+
     return {
         "model_dir": chosen_dir,
         "tokenizer": tokenizer_path,
         "openvino_ir": openvino_ir,
+        "npu_onnx_model": npu_onnx_model,
         "onnx_model": onnx_model,
     }
 
@@ -193,7 +216,7 @@ def probe_npu_capabilities(model_dir: str | Path | None = None) -> dict[str, Any
     artifacts = _discover_model_artifacts(model_dir)
     has_npu = any(dev.upper().startswith("NPU") for dev in openvino_devices)
     has_cpu_ep = "CPUExecutionProvider" in onnx_providers
-    has_ov_model = artifacts["openvino_ir"] is not None or artifacts["onnx_model"] is not None
+    has_ov_model = artifacts["openvino_ir"] is not None or artifacts["npu_onnx_model"] is not None
     has_onnx_model = artifacts["onnx_model"] is not None
     has_tokenizer = artifacts["tokenizer"] is not None
 
@@ -383,15 +406,32 @@ class NeuralEmbeddingBackend:
         tok_mod = importlib.import_module("tokenizers")
         tok = tok_mod.Tokenizer.from_file(str(tokenizer_path))
         eff_limit = fixed_length if fixed_length is not None else max_length
-        tok.enable_truncation(max_length=eff_limit)
-        tok.enable_padding(length=fixed_length)
+        if hasattr(tok, "enable_truncation"):
+            tok.enable_truncation(max_length=eff_limit)
+            if fixed_length is not None:
+                tok.enable_padding(length=fixed_length)
+            encoder = tok
+        elif hasattr(tok, "compile"):
+            # HuggingFace tokenizers >= 1.0 builder API (`Tokenizer.compile() -> CompiledTokenizer`)
+            encoder = tok.compile()
+        else:
+            encoder = tok
 
         def _encode(text: str, limit: int) -> tuple[list[int], list[int], list[int]]:
-            enc = tok.encode(text)
+            enc = encoder.encode(text)
             cap = fixed_length if fixed_length is not None else limit
-            ids = list(enc.ids[:cap])
-            mask = list(enc.attention_mask[:cap])
-            type_ids = list(enc.type_ids[:cap]) if enc.type_ids else [0] * len(ids)
+            raw_ids = list(enc.ids)
+            raw_mask = list(enc.attention_mask)
+            raw_types = list(enc.type_ids) if enc.type_ids else [0] * len(raw_ids)
+            if len(raw_ids) > cap and cap >= 2:
+                # Preserve trailing [SEP] token when manually truncating under tokenizers >= 1.0.
+                ids = [*raw_ids[: cap - 1], raw_ids[-1]]
+                mask = [*raw_mask[: cap - 1], raw_mask[-1]]
+                type_ids = [*raw_types[: cap - 1], raw_types[-1]]
+            else:
+                ids = raw_ids[:cap]
+                mask = raw_mask[:cap]
+                type_ids = raw_types[:cap]
             if fixed_length is not None and len(ids) < fixed_length:
                 pad_n = fixed_length - len(ids)
                 ids.extend([0] * pad_n)
@@ -504,7 +544,7 @@ class NeuralEmbeddingBackend:
         )
         artifacts = probe.get("artifacts", {})
         tok_raw = artifacts.get("tokenizer")
-        ov_raw = artifacts.get("openvino_ir") or artifacts.get("onnx_model")
+        ov_raw = artifacts.get("openvino_ir") or artifacts.get("npu_onnx_model")
         onnx_raw = artifacts.get("onnx_model")
         pkgs = probe.get("packages", {})
         reasons: list[str] = []

@@ -410,3 +410,24 @@ async def test_resilient_merge_and_real_capture_evaluation(tmp_path: Path) -> No
     md = format_real_capture_markdown(real_report)
     assert "rebased_merged.jsonl" in md
     assert "B3 Cool Breeze" in md
+
+
+def test_neural_artifact_discovery_prefers_fp32_on_npu_and_int8_on_cpu(tmp_path: Path) -> None:
+    from cool_breeze.funnel.neural_backend import _discover_model_artifacts
+
+    (tmp_path / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "model.onnx").write_bytes(b"fp32")
+    (tmp_path / "model_quantized.onnx").write_bytes(b"int8")
+
+    artifacts = _discover_model_artifacts(tmp_path)
+    assert artifacts["npu_onnx_model"] == tmp_path / "model.onnx"
+    assert artifacts["onnx_model"] == tmp_path / "model_quantized.onnx"
+
+    # Quantized-only directory must stay CPU-only (never fed to NPU compiler)
+    q_only = tmp_path / "quant_only"
+    q_only.mkdir()
+    (q_only / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (q_only / "model_quantized.onnx").write_bytes(b"int8")
+    q_artifacts = _discover_model_artifacts(q_only)
+    assert q_artifacts["npu_onnx_model"] is None
+    assert q_artifacts["onnx_model"] == q_only / "model_quantized.onnx"

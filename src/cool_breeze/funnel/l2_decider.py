@@ -31,9 +31,9 @@ from cool_breeze.core.schemas import (
 from cool_breeze.scheduler.preemptive_pool import PreemptivePool
 
 L2_SYSTEM_PROMPT = (
-    "Cool Breeze L2 triage. Reply ONLY compact JSON: "
+    "Cool Breeze L2 triage. Reply ONLY JSON: "
     '{"action":"interrupt|defer_digest|silent_log","urgency":1-5,"title":"","summary":"","reasoning":""}. '
-    "5=outage, 3-4=follow-up(defer if busy), 1-2=FYI/jokes/postmortems. Escalate on cross-source failure."
+    "Judge ONLY [EVENT]: 5=live outage/immediate now-action, 3-4=later, 1-2=FYI/joke/past postmortem(never escalate from memory)."
 )
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)

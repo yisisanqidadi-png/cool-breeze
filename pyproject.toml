@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cool-breeze"
-version = "0.4.1"
+version = "0.5.0"
 description = "Event-driven Personal Agent framework for high-frequency asynchronous signals under low-concurrency local LLMs (ModelScope AIHT2027 Track 5.1)."
 readme = "README.md"
 requires-python = ">=3.11"

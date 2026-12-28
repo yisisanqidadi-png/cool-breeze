@@ -288,3 +288,24 @@ def test_cli_bench_and_legacy_demo_main(
     demo_out = capsys.readouterr().out
     assert "B0 Naive FIFO" in demo_out
     assert "B3-v0.2 (Full)" in demo_out
+
+
+def test_cli_mcp_subcommand_parses_options(tmp_path: Path) -> None:
+    parser = build_parser()
+    db_file = tmp_path / "mcp.db"
+    args = parser.parse_args(
+        [
+            "mcp",
+            "--db",
+            str(db_file),
+            "--webhook-url",
+            "http://127.0.0.1:8765/events",
+            "--webhook-token",
+            "local-secret",
+        ]
+    )
+    assert args.command == "mcp"
+    assert args.db == str(db_file)
+    assert args.webhook_url == "http://127.0.0.1:8765/events"
+    assert args.webhook_token == "local-secret"
+    assert args.no_anonymize is False

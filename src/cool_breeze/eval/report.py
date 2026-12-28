@@ -223,27 +223,59 @@ def format_neural_ablation_markdown(
     is_neural = bool(neural_info.get("is_neural_active", False))
     fallback_reason = neural_info.get("fallback_reason")
 
+    lex_s7_l1_drops = sum(
+        1
+        for r in lexical_report.runs
+        if r.baseline == lex_b3.baseline and r.scenario_id == ScenarioId.S7_ADVERSARIAL_HARD_CASES
+        for fc in r.failure_cases
+        if fc.stage == "l1_dropped" and fc.failure_type == "false_negative_interrupt"
+    )
+    neu_s7_l1_drops = sum(
+        1
+        for r in neural_report.runs
+        if r.baseline == neu_b3.baseline and r.scenario_id == ScenarioId.S7_ADVERSARIAL_HARD_CASES
+        for fc in r.failure_cases
+        if fc.stage == "l1_dropped" and fc.failure_type == "false_negative_interrupt"
+    )
+    has_s7 = any(
+        r.scenario_id == ScenarioId.S7_ADVERSARIAL_HARD_CASES for r in lexical_report.runs
+    )
+
     lines = [
         "## 4. `2B-Lite` L1 后端消融与 Intel NPU / ONNX CPU 硬件探针",
         "",
         f"- **激活层级 (`active_tier`)**: `{active_tier}`（设备: `{active_device}`，零 Arc 130T iGPU 显存争抢: `{neural_info.get('zero_igpu_contention', True)}`）",
-        f"- **神经模型就绪状态**: `{'已启用真实稠密向量模型' if is_neural else '未安装可选 [neural] 依赖或本地 bge-small-zh-v1.5 权重，已自动降级为词法兜底（诚实回退）'}`",
+        f"- **神经模型就绪状态**: `{'已启用真实稠密向量模型 (' + str(neural_info.get('model_name', 'BAAI/bge-small-zh-v1.5')) + ')' if is_neural else '未安装可选 [neural] 依赖或本地 bge-small-zh-v1.5 权重，已自动降级为词法兜底（诚实回退）'}`",
     ]
+    if has_s7 and is_neural:
+        if neu_s7_l1_drops < lex_s7_l1_drops:
+            delta_note = (
+                "本次离线消融中，真实神经向量减少了 S7 紧急事件 L1 阶段漏报；"
+                "端到端联合真机 LLM 的独立硬件验证另见 `docs/REAL_HARDWARE_V05_REPORT.md`"
+            )
+        elif neu_s7_l1_drops == lex_s7_l1_drops:
+            delta_note = "本次离线消融中 S7 紧急事件 L1 漏报数未变化（需检查阈值或模型权重）"
+        else:
+            delta_note = "本次离线消融中 S7 紧急事件 L1 漏报数上升（需复核校准参数）"
+        lines.append(
+            f"- **S7 紧急事件 L1 漏报变化 (`l1_dropped` FN)**: `{lex_s7_l1_drops} → {neu_s7_l1_drops}`（{delta_note}）"
+        )
     if fallback_reason:
         lines.append(f"- **降级诊断**: `{fallback_reason}`")
     lines.extend(
         [
-            "- **启用真实 NPU / ONNX INT8 命令**: `pip install -e \".[neural]\"` 并放置 `BAAI/bge-small-zh-v1.5`（OpenVINO IR 或 ONNX + `tokenizer.json`）至 `models/bge-small-zh-v1.5` 后执行 `python scripts/run_breezebench.py --suite v2 --ablate-neural`。",
+            "- **启用真实 NPU / ONNX INT8 命令**: `pip install -e \".[neural]\"` 并放置 `BAAI/bge-small-zh-v1.5`（OpenVINO IR 或 FP32/INT8 ONNX + `tokenizer.json`）至 `models/bge-small-zh-v1.5`（或设置 `COOL_BREEZE_MODEL_DIR`）后执行 `cool-breeze bench --suite v2 --ablate-neural`。",
             "",
-            f"| {bl_heading} L1 后端配置 | 激活模式 | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | FIR | L1 丢弃 / 提权 |",
-            "| :--- | :---: | ---: | ---: | :---: | ---: | :---: |",
+            f"| {bl_heading} L1 后端配置 | 激活模式 | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | FIR | L1 丢弃 / 提权 | S7 L1 漏报 |",
+            "| :--- | :---: | ---: | ---: | :---: | ---: | :---: | :---: |",
             (
                 f"| 默认零依赖词法 (`{lexical_report.l1_backend_name}`) | `lexical` | "
                 f"{lex_b3.efficiency.llm_calls_started} ({_fmt_signed_change_vs_b0(lex_b3.efficiency.call_reduction_pct_vs_b0)}) | "
                 f"{lex_b3.efficiency.total_tokens:,} ({_fmt_signed_change_vs_b0(lex_b3.efficiency.token_savings_pct_vs_b0)}) | "
                 f"{lex_b3.quality.interrupt_precision:.2f} / {lex_b3.quality.interrupt_recall:.2f} / **{lex_b3.quality.interrupt_f1:.2f}** | "
                 f"{_fmt_pct(lex_b3.quality.false_interruption_rate)} | "
-                f"{lex_b3.efficiency.l1_dropped_low_score}({lex_b3.efficiency.l1_dropped_suppressed}) / {lex_b3.efficiency.l1_promoted_urgent} |"
+                f"{lex_b3.efficiency.l1_dropped_low_score}({lex_b3.efficiency.l1_dropped_suppressed}) / {lex_b3.efficiency.l1_promoted_urgent} | "
+                f"{lex_s7_l1_drops if has_s7 else '—'} |"
             ),
             (
                 f"| `2B-Lite` 神经后端 (`{neural_report.l1_backend_name}`) | `{active_tier}` | "
@@ -251,7 +283,14 @@ def format_neural_ablation_markdown(
                 f"{neu_b3.efficiency.total_tokens:,} ({_fmt_signed_change_vs_b0(neu_b3.efficiency.token_savings_pct_vs_b0)}) | "
                 f"{neu_b3.quality.interrupt_precision:.2f} / {neu_b3.quality.interrupt_recall:.2f} / **{neu_b3.quality.interrupt_f1:.2f}** | "
                 f"{_fmt_pct(neu_b3.quality.false_interruption_rate)} | "
-                f"{neu_b3.efficiency.l1_dropped_low_score}({neu_b3.efficiency.l1_dropped_suppressed}) / {neu_b3.efficiency.l1_promoted_urgent} |"
+                f"{neu_b3.efficiency.l1_dropped_low_score}({neu_b3.efficiency.l1_dropped_suppressed}) / {neu_b3.efficiency.l1_promoted_urgent} | "
+                f"**{neu_s7_l1_drops}** |" if has_s7 else
+                f"| `2B-Lite` 神经后端 (`{neural_report.l1_backend_name}`) | `{active_tier}` | "
+                f"{neu_b3.efficiency.llm_calls_started} ({_fmt_signed_change_vs_b0(neu_b3.efficiency.call_reduction_pct_vs_b0)}) | "
+                f"{neu_b3.efficiency.total_tokens:,} ({_fmt_signed_change_vs_b0(neu_b3.efficiency.token_savings_pct_vs_b0)}) | "
+                f"{neu_b3.quality.interrupt_precision:.2f} / {neu_b3.quality.interrupt_recall:.2f} / **{neu_b3.quality.interrupt_f1:.2f}** | "
+                f"{_fmt_pct(neu_b3.quality.false_interruption_rate)} | "
+                f"{neu_b3.efficiency.l1_dropped_low_score}({neu_b3.efficiency.l1_dropped_suppressed}) / {neu_b3.efficiency.l1_promoted_urgent} | — |"
             ),
             "",
         ]

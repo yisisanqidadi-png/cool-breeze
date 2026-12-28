@@ -1,7 +1,7 @@
 # Cool Breeze：低并发本地模型下的事件驱动 Personal Agent 框架与高频信号处理
 
 **ModelScope AIHT2027 Track 5.1 开题与终版技术方案书（1-Page Proposal）**  
-**版本**: `v0.4.0` · **开源协议**: Apache-2.0 · **GitHub**: `https://github.com/yisisanqidadi-png/cool-breeze` · **ModelScope Studio**: `https://modelscope.cn/studios/star1794/Coolbrezze`
+**版本**: `v0.5.0` · **开源协议**: Apache-2.0 · **GitHub**: `https://github.com/yisisanqidadi-png/cool-breeze` · **ModelScope Studio**: `https://modelscope.cn/studios/star1794/Coolbrezze`
 
 ---
 
@@ -30,16 +30,17 @@
 | 评测维度 | 基准 / 硬件条件 | B0 Naive / 无抢占对照 | **B3 Cool Breeze（纯本地）** | 核心收益与验收对齐 |
 | :--- | :--- | :---: | :---: | :--- |
 | **真机单槽位抢占** | Intel Arc 130T 16GB (`Qwen3-4B Q4`, `-np 1`) | P0 排队 `10,498 ms`<br>E2E `13,429 ms` | P0 排队 **`3.0 ms`**<br>E2E **`3,080 ms`** | 排队降 **3,499×**、E2E 快 **4.36×**；沉淀 `GGML_VK_DISABLE_COOPMAT=1` 与 `trust_env=False` 实战发现 |
-| **`BreezeBench-v1` (原版 S1–S5)** | 30 组确定性消融 (`concurrency=1`, 零篡改原集) | `633` 调用 / `124,331` tok<br>F1 `0.81` / FIR `0.9%` | **`95` (-85.0%)** / **`22,298` (-82.1%)**<br>F1 **`1.00`** / FIR **`0.0%`** | **达标官方 ≥80% Token 节省硬红线**；P0 P95 `2,651 ms`（快 222.7×）；B4 溢流 `10.1%` / **`0` 隐私泄漏** |
-| **`BreezeBench-v2` (全 7 场景 S1–S7)** | 新增 `S6` 四模态+Chat 规则 & `S7` 对抗硬例 | `840` 调用 / `165,729` tok<br>F1 `0.78` / FIR `0.8%` | **`114` (-86.4%)** / **`26,090` (-84.3%)**<br>F1 **`0.90`** / FIR **`0.3%`** | `S6` Token 省 **-93.0%**（F1 `1.00`）；`S7` 诚实暴露 **5 例失败样本**（3 FN + 2 FP） |
+| **`BreezeBench-v1` (原版 S1–S5)** | 30 组确定性消融 (`concurrency=1`, 零篡改原集) | `633` 调用 / `124,331` tok<br>F1 `0.81` / FIR `0.9%` | **`95` (-85.0%)** / **`22,677` (-81.8%)**<br>F1 **`1.00`** / FIR **`0.0%`** | **达标官方 ≥80% Token 节省硬红线**；P0 P95 `2,651 ms`（快 222.7×）；B4 溢流 `10.1%` / **`0` 隐私泄漏** |
+| **`BreezeBench-v2` (全 7 场景 S1–S7)** | 新增 `S6` 四模态+Chat 规则 & `S7` 对抗硬例 | `840` 调用 / `165,729` tok<br>F1 `0.78` / FIR `0.8%` | **`114` (-86.4%)** / **`26,538` (-84.0%)**<br>F1 **`0.90`** / FIR **`0.3%`** | `S6` Token 省 **-92.9%**（F1 `1.00`）；真机 NPU 消融使 `S7` L1 漏报 **`2 → 0`**（`-82.7%` Token，0 iGPU 争抢） |
+| **真机异构 NPU+iGPU 实证 (`S7`)** | Intel AI Boost NPU (`bge-small-zh-v1.5`) + Arc 130T (`Qwen3-4B`) | 词法+仿真基线：<br>P `0.50` / R `0.40` / F1 **`0.44`** (`3 FN / 2 FP`) | 真机异构四臂全开：<br>P **`1.00`** / R **`0.80`** / F1 **`0.89`** (`1 FN / 0 FP`) | **F1 翻倍 (`+0.44`)**；NPU `4.4–6.0 ms` 将 L1 召回拉至 **100%**；`Qwen3-4B` (`TTFT 406ms`) 将反讽/复盘 FP **`2 → 0`** |
 | **两日真实桌面采集** | 本机 825 条脱敏事件（`553` 专注态 + `272` 工作区，峰值 `62/min`） | `272` 调用 / `59,237` tok（全为日常无效变更） | **`0` 调用 (-100.0%)** / **`0` tok (-100.0%)** | `161` 次 `deep_work` 期间 **`0` 误打断**，L0 去重 66 + L1 过滤 41，容错清洗截断行与时间重叠 |
 
-- **诚实失败案例分析（Deliverable 3）**：在 `S7_adversarial_hard_cases` 中，默认零依赖词法 L1 漏报 3 例**零词法重叠口语急事**（如“结算通道大面积卡单 / 机房主控盒灯全变红”），规则/仿真 L2 误报 2 例**反讽与历史复盘**（句中含“线上故障”但属过去时/玩笑）。我们已通过 `2B-Lite` 可插拔稠密向量 L1 架构与单测证明神经向量可有效挽救零词法重叠漏报，并明确真机 LLM 语用时态推理作为误报压制主路径。
+- **诚实失败案例闭环（Deliverable 3 · 真机实证）**：在 `S7_adversarial_hard_cases` 中，零依赖词法+仿真基线诚实暴露 5 例失败（3 例零词法重叠口语 FN + 2 例反讽/复盘 FP，F1 `0.44`）。在真实 Core Ultra 5 225H 硬件上通过四臂解耦实验（[REAL_HARDWARE_V05_REPORT.md](REAL_HARDWARE_V05_REPORT.md)）证实：① **Intel AI Boost NPU**（FP32→FP16，`4.4–6.0 ms`，0 iGPU 争抢）挽救 100% 口语急事通过 L1（避开动态 QDQ 量化在 NPU 上的坍缩坑）；② **Arc 130T `Qwen3-4B`** 结合防跨源记忆污染提示词将反讽/历史复盘 FP 清零（`2 → 0`），整体急事 F1 提升至 **`0.89`**（`P=1.00`, `91.7%` 动作准确，0 噪声穿透），仅保留 1 例诚实的深工作日程改期边界（可由 VIP 规则覆盖）。
 
 ---
 
 ## 4. 交付物清单与开放复现（Deliverables & Reproducibility）
 
-1. **独立框架 & 统一 CLI**（`cool-breeze run / replay / bench / dashboard / record / probe`）+ **263 项全绿回归测试**（GitHub Actions 3.11/3.12 CI）。
+1. **独立框架、统一 CLI & 标准 MCP 桥接**（`cool-breeze run / replay / bench / dashboard / record / probe / mcp`）+ **314 项全绿回归测试**（GitHub Actions 3.11/3.12 CI）。
 2. **双模式实时甘特看板**（一套代码支持魔搭创空间零 GPU `demo_replay` 多访客隔离演示 + 本机 `local_live` 自用）。
 3. **开源基准与文档**：`BreezeBench-v1 / v2` JSONL 轨迹与边车、[BREEZEBENCH_V2_REPORT.md](BREEZEBENCH_V2_REPORT.md)、[INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)（Linger 零侵入桥接指南）及 3 分钟全流程演示脚本。
