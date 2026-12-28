@@ -59,9 +59,19 @@ def test_modelscope_studio_app_exposes_all_v2_scenarios_and_runs_s6() -> None:
         mod.resolve_bind_host("local_live", "0.0.0.0", allow_non_loopback=False)
 
     with TestClient(mod.app) as client:
+        # ModelScope Studio Gradio/FC probes must succeed without allocating sessions
+        cfg = client.get("/config")
+        assert cfg.status_code == 200
+        assert cfg.json()["status"] == "ok"
+        assert client.head("/config").status_code == 200
+        inv = client.post("/invoke", json={})
+        assert inv.status_code == 200
+        assert inv.json()["status"] == "ok"
+
         health = client.get("/api/health")
         assert health.status_code == 200
         assert health.json()["mode"] == "demo_replay"
+        assert health.json()["active_sessions"] == 0
 
         res = client.get("/api/state")
         assert res.status_code == 200

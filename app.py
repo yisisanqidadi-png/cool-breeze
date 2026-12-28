@@ -18,6 +18,7 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from cool_breeze import __version__  # noqa: E402
 from cool_breeze.web import DashboardConfig, create_app  # noqa: E402
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -35,6 +36,27 @@ app = create_app(
         local_model=os.environ.get("COOL_BREEZE_MODEL", "Qwen3-4B-Instruct-2507-Q4_K_M"),
     )
 )
+
+if _mode == "demo_replay":
+    from fastapi.responses import JSONResponse
+
+    @app.api_route("/config", methods=["GET", "HEAD"], include_in_schema=False)
+    async def _studio_gradio_config_probe() -> JSONResponse:
+        """Stateless readiness probe shim for ModelScope Studio `sdk=gradio` launcher."""
+        return JSONResponse(
+            {
+                "version": __version__,
+                "mode": _mode,
+                "status": "ok",
+                "components": [],
+                "dependencies": [],
+            }
+        )
+
+    @app.api_route("/invoke", methods=["GET", "POST"], include_in_schema=False)
+    async def _studio_fc_invoke_probe() -> JSONResponse:
+        """Stateless readiness/invoke probe shim for Aliyun FC / ModelScope Studio."""
+        return JSONResponse({"status": "ok", "mode": _mode, "version": __version__})
 
 
 def resolve_bind_host(mode: str, env_host: str | None, *, allow_non_loopback: bool) -> str:
@@ -62,5 +84,10 @@ if __name__ == "__main__":
         os.environ.get("COOL_BREEZE_HOST"),
         allow_non_loopback=allow_non_loopback,
     )
-    port = int(os.environ.get("COOL_BREEZE_PORT") or os.environ.get("PORT") or "7860")
+    port = int(
+        os.environ.get("COOL_BREEZE_PORT")
+        or os.environ.get("GRADIO_SERVER_PORT")
+        or os.environ.get("PORT")
+        or "7860"
+    )
     uvicorn.run(app, host=host, port=port, log_level="info")
