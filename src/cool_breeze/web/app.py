@@ -47,6 +47,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 _SESSION_COOKIE = "cb_session"
 _SESSION_HEADER = "X-Cool-Breeze-Session"
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+_MODELSCOPE_STUDIO_SUFFIXES: tuple[str, ...] = (".ms.show", ".modelscope.cn", ".modelscope.net")
+_MODELSCOPE_STUDIO_HOSTS: frozenset[str] = frozenset({"modelscope.cn", "www.modelscope.cn", "ms.show"})
 _MAX_DEMO_SESSIONS = 32
 _DEMO_SESSION_IDLE_SEC = 1800.0
 _MAX_WS_PER_SESSION = 8
@@ -168,7 +170,13 @@ def _is_allowed_ws_origin(
 
     req_host = (websocket.headers.get("host") or "").strip().lower()
     origin_netloc = parsed.netloc.strip().lower()
+    origin_hostname = (parsed.hostname or "").strip().lower()
     if mode == "demo_replay":
+        if (
+            origin_hostname in _MODELSCOPE_STUDIO_HOSTS
+            or origin_hostname.endswith(_MODELSCOPE_STUDIO_SUFFIXES)
+        ):
+            return True
         fwd_host = (
             (websocket.headers.get("x-forwarded-host") or "").split(",", 1)[0].strip().lower()
         )
@@ -179,7 +187,6 @@ def _is_allowed_ws_origin(
 
     if req_host and origin_netloc != req_host:
         return False
-    origin_hostname = (parsed.hostname or "").strip().lower()
     if allow_non_loopback:
         return bool(req_host) and _is_trusted_non_loopback_host(
             origin_hostname,
@@ -419,6 +426,10 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         if not html_path.exists():
             raise HTTPException(status_code=500, detail="Dashboard UI bundle missing")
         return HTMLResponse(html_path.read_text(encoding="utf-8"))
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Response:
+        return Response(status_code=204)
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

@@ -111,3 +111,15 @@ def test_studio_homepage_html_loads_zero_external_cdn() -> None:
         assert "Cool Breeze" in body
         assert "cdn.jsdelivr.net" not in body
         assert "unpkg.com" not in body
+        assert client.get("/favicon.ico").status_code == 204
+        assert client.get("/api/health").json()["active_sessions"] == 0
+
+        # ModelScope Studio reverse proxy may rewrite internal Host while browser sends *.ms.show Origin
+        st = client.get("/api/state")
+        sid = st.headers["X-Cool-Breeze-Session"]
+        with client.websocket_connect(
+            f"/ws?session_id={sid}",
+            headers={"Host": "127.0.0.1:7860", "Origin": "https://star1794-coolbrezze.ms.show"},
+        ) as ws:
+            snap = ws.receive_json()
+            assert snap["type"] == "snapshot"

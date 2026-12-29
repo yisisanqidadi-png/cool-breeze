@@ -99,4 +99,11 @@ if __name__ == "__main__":
         or os.environ.get("PORT")
         or "7860"
     )
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level="info",
+        proxy_headers=(_mode == "demo_replay"),
+        forwarded_allow_ips="*" if _mode == "demo_replay" else "127.0.0.1",
+    )
