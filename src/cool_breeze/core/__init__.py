@@ -43,6 +43,11 @@ from cool_breeze.core.schemas import (
 )
 
 if TYPE_CHECKING:
+    from cool_breeze.core.config import (
+        LiveConfig,
+        load_live_config,
+        resolve_default_config_path,
+    )
     from cool_breeze.core.rules import (
         DynamicRule,
         DynamicRuleStore,
@@ -63,6 +68,13 @@ if TYPE_CHECKING:
         run_replay_benchmark,
     )
 
+_LAZY_CONFIG_EXPORTS = frozenset(
+    {
+        "LiveConfig",
+        "load_live_config",
+        "resolve_default_config_path",
+    }
+)
 _LAZY_RUNTIME_EXPORTS = frozenset(
     {
         "CoolBreezeRuntime",
@@ -89,6 +101,10 @@ _LAZY_RULES_EXPORTS = frozenset(
 
 
 def __getattr__(name: str) -> Any:
+    if name in _LAZY_CONFIG_EXPORTS:
+        from cool_breeze.core import config
+
+        return getattr(config, name)
     if name in _LAZY_RUNTIME_EXPORTS:
         from cool_breeze.core import runtime
 
@@ -118,6 +134,7 @@ __all__ = [
     "LLMChunk",
     "LLMRequest",
     "LLMResult",
+    "LiveConfig",
     "ManualClock",
     "MemoryHit",
     "PreferenceEngineProtocol",
@@ -141,7 +158,9 @@ __all__ = [
     "build_llm_request_for_episode",
     "extract_llm_rule_actions",
     "load_jsonl_events",
+    "load_live_config",
     "load_replay_config",
     "parse_chat_rule_actions",
+    "resolve_default_config_path",
     "run_replay_benchmark",
 ]

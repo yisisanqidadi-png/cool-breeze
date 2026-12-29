@@ -16,6 +16,7 @@ import importlib
 import importlib.util
 import math
 import os
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -364,6 +365,7 @@ class NeuralEmbeddingBackend:
         | None = None,
         _probe_override: dict[str, Any] | None = None,
     ) -> None:
+        self._lock = threading.RLock()
         self._config = config or NeuralEmbeddingConfig()
         self._fallback = BilingualLexicalBackend()
         self._stats = NeuralBackendStats()
@@ -382,17 +384,20 @@ class NeuralEmbeddingBackend:
 
     @property
     def info(self) -> NeuralBackendInfo:
-        return self._info
+        with self._lock:
+            return self._info
 
     @property
     def stats(self) -> NeuralBackendStats:
-        return self._stats.model_copy()
+        with self._lock:
+            return self._stats.model_copy()
 
     @property
     def name(self) -> str:
-        if self._info.active_tier == "openvino_npu":
+        tier = self.info.active_tier
+        if tier == "openvino_npu":
             return f"neural_openvino_npu:{self._config.model_name}"
-        if self._info.active_tier == "onnx_cpu":
+        if tier == "onnx_cpu":
             return f"neural_onnx_cpu:{self._config.model_name}"
         return f"neural_fallback({self._fallback.name})"
 
@@ -629,6 +634,12 @@ class NeuralEmbeddingBackend:
 
     def embed(self, text: str) -> list[float] | None:
         """Encode `text` to an L2-normalized dense vector, or `None` in lexical fallback mode."""
+        with self._lock:
+            # Callers may mutate their vector without affecting the shared cache.
+            vec = self._embed_locked(text)
+            return vec.copy() if vec is not None else None
+
+    def _embed_locked(self, text: str) -> list[float] | None:
         if not self._info.is_neural_active or self._tokenize_fn is None or self._infer_fn is None:
             return None
         cleaned = _extract_semantic_text(text)
@@ -669,14 +680,15 @@ class NeuralEmbeddingBackend:
 
     def similarity(self, text_a: str, text_b: str) -> float:
         """Return calibrated cosine similarity in `[0.0, 1.0]`, falling back cleanly on Tier 3."""
-        self._stats.similarity_calls += 1
-        if not text_a or not text_b:
-            return 0.0
-        if not self._info.is_neural_active:
-            return self._fallback.similarity(text_a, text_b)
+        with self._lock:
+            self._stats.similarity_calls += 1
+            if not text_a or not text_b:
+                return 0.0
+            if not self._info.is_neural_active:
+                return self._fallback.similarity(text_a, text_b)
 
-        vec_a = self.embed(text_a)
-        vec_b = self.embed(text_b)
+            vec_a = self._embed_locked(text_a)
+            vec_b = self._embed_locked(text_b)
         if not vec_a or not vec_b or len(vec_a) != len(vec_b):
             return self._fallback.similarity(text_a, text_b)
 

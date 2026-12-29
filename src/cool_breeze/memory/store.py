@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self, TypeVar
 
+T = TypeVar("T")
 _TOKEN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*|[\u3400-\u4dbf\u4e00-\u9fff]+")
 
 
@@ -136,25 +141,62 @@ def _has_fts5(db: sqlite3.Connection) -> bool:
 class MemoryStore:
     """One lazily opened SQLite connection. Use as a context manager or close explicitly."""
 
-    def __init__(self, path: str | Path = ":memory:") -> None:
+    def __init__(self, path: str | Path = ":memory:", *, wal_mode: bool = True) -> None:
         self.path = str(path)
+        self.wal_mode = bool(wal_mode)
+        self._lock = threading.RLock()
+        self._executor_lock = threading.Lock()
+        self._executor: ThreadPoolExecutor | None = None
+        self._closing = False
         self._connection: sqlite3.Connection | None = None
         self.fts5_available = False
 
+    @property
+    def lock(self) -> threading.RLock:
+        """Hold this across direct connection access, including cursor iteration."""
+        return self._lock
+
+    def submit(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> asyncio.Future[T]:
+        """Enqueue a synchronous DB operation onto the single-thread FIFO worker immediately."""
+
+        def invoke() -> T:
+            with self._lock:
+                return fn(*args, **kwargs)
+
+        # Submission must not wait on a worker doing SQLite I/O.
+        loop = asyncio.get_running_loop()
+        with self._executor_lock:
+            if self._closing:
+                raise RuntimeError("MemoryStore is closing")
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cb-sqlite")
+            return loop.run_in_executor(self._executor, invoke)
+
+    async def run(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Serialize a synchronous operation with other users of this connection."""
+        return await self.submit(fn, *args, **kwargs)
+
     def open(self) -> Self:
+        with self._lock:
+            return self._open_locked()
+
+    def _open_locked(self) -> Self:
         if self._connection is not None:
             return self
         if self.path != ":memory:" and not self.path.startswith("file:"):
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self.path)
+        db = sqlite3.connect(self.path, check_same_thread=False)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA recursive_triggers=ON")  # DELETE triggers on REPLACE
             if self.path != ":memory:":
-                db.execute("PRAGMA journal_mode=WAL")
-                db.execute("PRAGMA synchronous=NORMAL")
+                if self.wal_mode:
+                    db.execute("PRAGMA journal_mode=WAL")
+                    db.execute("PRAGMA synchronous=NORMAL")
+                else:
+                    db.execute("PRAGMA journal_mode=DELETE")
             self.fts5_available = _has_fts5(db)
             self._setup_schema(db)
         except Exception:
@@ -212,9 +254,10 @@ class MemoryStore:
 
     @property
     def connection(self) -> sqlite3.Connection:
-        self.open()
-        assert self._connection is not None
-        return self._connection
+        with self._lock:
+            self._open_locked()
+            assert self._connection is not None
+            return self._connection
 
     def __enter__(self) -> Self:
         return self.open()
@@ -228,6 +271,19 @@ class MemoryStore:
         self.close()
 
     def close(self) -> None:
-        if self._connection is not None:
-            self._connection.close()
-            self._connection = None
+        with self._executor_lock:
+            if self._closing:
+                return
+            self._closing = True
+            executor, self._executor = self._executor, None
+        try:
+            # Drain accepted work first. A queued operation may still need the DB lock.
+            if executor is not None:
+                executor.shutdown(wait=True)
+            with self._lock:
+                if self._connection is not None:
+                    self._connection.close()
+                    self._connection = None
+        finally:
+            with self._executor_lock:
+                self._closing = False

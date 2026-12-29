@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import os
 import secrets
 import time
@@ -115,7 +116,40 @@ def _allowed_extra_origins() -> set[str]:
     return {item.strip().lower().rstrip("/") for item in raw.split(",") if item.strip()}
 
 
-def _is_allowed_ws_origin(websocket: WebSocket, *, mode: DashboardMode) -> bool:
+def _allowed_trusted_hosts(config: DashboardConfig) -> set[str]:
+    hosts: set[str] = {
+        _extract_host_without_port(h) for h in config.trusted_hosts if h.strip()
+    }
+    raw = os.environ.get("COOL_BREEZE_ALLOWED_HOSTS", "")
+    for item in raw.split(","):
+        cleaned = _extract_host_without_port(item)
+        if cleaned:
+            hosts.add(cleaned)
+    return {h for h in hosts if h}
+
+
+def _is_trusted_non_loopback_host(host: str, *, trusted_hosts: set[str]) -> bool:
+    """Allow explicit trusted hosts or private/LAN IP literals (still blocks DNS rebinding)."""
+    if not host:
+        return False
+    if host in _LOOPBACK_HOSTS:
+        return True
+    if trusted_hosts:
+        return host in trusted_hosts
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def _is_allowed_ws_origin(
+    websocket: WebSocket,
+    *,
+    mode: DashboardMode,
+    allow_non_loopback: bool = False,
+    trusted_hosts: set[str] | None = None,
+) -> bool:
     """Reject cross-origin browser WebSocket handshakes (prevents CSWSH on loopback)."""
     origin = websocket.headers.get("origin")
     if not origin:
@@ -146,6 +180,11 @@ def _is_allowed_ws_origin(websocket: WebSocket, *, mode: DashboardMode) -> bool:
     if req_host and origin_netloc != req_host:
         return False
     origin_hostname = (parsed.hostname or "").strip().lower()
+    if allow_non_loopback:
+        return bool(req_host) and _is_trusted_non_loopback_host(
+            origin_hostname,
+            trusted_hosts=trusted_hosts or set(),
+        )
     return origin_hostname in _LOOPBACK_HOSTS
 
 
@@ -329,8 +368,16 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
     @app.middleware("http")
     async def _security_headers_and_host_guard(request: Request, call_next: Any) -> Response:
         if sessions.mode == "local_live":
-            req_host = _extract_host_without_port(request.headers.get("host", ""))
-            if req_host and req_host not in _LOOPBACK_HOSTS:
+            req_host_full = (request.headers.get("host") or "").strip().lower()
+            req_host = _extract_host_without_port(req_host_full)
+            trusted = _allowed_trusted_hosts(base_cfg)
+            if base_cfg.allow_non_loopback:
+                if req_host and not _is_trusted_non_loopback_host(req_host, trusted_hosts=trusted):
+                    return JSONResponse(
+                        status_code=403,
+                        content={"detail": "Forbidden Host header in local_live mode"},
+                    )
+            elif req_host and req_host not in _LOOPBACK_HOSTS:
                 return JSONResponse(
                     status_code=403,
                     content={"detail": "Forbidden Host header in local_live mode"},
@@ -341,7 +388,19 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
                     parsed = urlsplit(origin)
                 except ValueError:
                     return JSONResponse(status_code=403, content={"detail": "Invalid Origin"})
-                if (parsed.hostname or "").strip().lower() not in _LOOPBACK_HOSTS:
+                if base_cfg.allow_non_loopback:
+                    origin_netloc = parsed.netloc.strip().lower()
+                    origin_host = (parsed.hostname or "").strip().lower()
+                    if (
+                        not req_host_full
+                        or origin_netloc != req_host_full
+                        or not _is_trusted_non_loopback_host(origin_host, trusted_hosts=trusted)
+                    ):
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": "Cross-origin requests blocked in local_live mode"},
+                        )
+                elif (parsed.hostname or "").strip().lower() not in _LOOPBACK_HOSTS:
                     return JSONResponse(
                         status_code=403,
                         content={"detail": "Cross-origin requests blocked in local_live mode"},
@@ -353,14 +412,13 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         return response
 
     @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request) -> HTMLResponse:
+    async def index() -> HTMLResponse:
+        # Keep root HTML stateless so Studio iframe visits (cookie-less) and HTTP probes
+        # never leak orphaned DashboardControllers; `index.html` hydrates via `/api/state`.
         html_path = STATIC_DIR / "index.html"
         if not html_path.exists():
             raise HTTPException(status_code=500, detail="Dashboard UI bundle missing")
-        _, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
-        resp = HTMLResponse(html_path.read_text(encoding="utf-8"))
-        _attach_session_cookie(resp, request, sid, is_new=is_new)
-        return resp
+        return HTMLResponse(html_path.read_text(encoding="utf-8"))
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -531,7 +589,12 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
 
     @app.websocket("/ws")
     async def ws_telemetry(websocket: WebSocket) -> None:
-        if not _is_allowed_ws_origin(websocket, mode=sessions.mode):
+        if not _is_allowed_ws_origin(
+            websocket,
+            mode=sessions.mode,
+            allow_non_loopback=base_cfg.allow_non_loopback,
+            trusted_hosts=_allowed_trusted_hosts(base_cfg),
+        ):
             await websocket.close(code=1008)
             return
 

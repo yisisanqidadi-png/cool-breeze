@@ -319,3 +319,360 @@ async def test_runtime_dynamic_rule_immediate_effect_and_undo() -> None:
         assert len(rt.decisions) >= 1
     finally:
         await rt.drain_and_stop()
+
+
+def test_parse_cjk_ttl_units_and_ascii_unit_boundaries() -> None:
+    # CJK TTL followed immediately by Chinese characters (no word boundary)
+    a1 = parse_chat_rule_actions("30分钟静默 #ops")
+    assert len(a1) == 1
+    assert a1[0].rule_kind == RuleKind.MUTE_CHANNEL
+    assert a1[0].target == "#ops"
+    assert a1[0].ttl_minutes == 30
+
+    a2 = parse_chat_rule_actions("2小时内屏蔽 #ads")
+    assert len(a2) == 1
+    assert a2[0].rule_kind == RuleKind.MUTE_CHANNEL
+    assert a2[0].target == "#ads"
+    assert a2[0].ttl_minutes == 120
+
+    a3 = parse_chat_rule_actions("把 #ops 静默30分钟不要提醒")
+    assert len(a3) == 1
+    assert a3[0].rule_kind == RuleKind.MUTE_CHANNEL
+    assert a3[0].target == "#ops"
+    assert a3[0].ttl_minutes == 30
+
+    a4 = parse_chat_rule_actions("静默 #ops 30m")
+    assert len(a4) == 1
+    assert a4[0].rule_kind == RuleKind.MUTE_CHANNEL
+    assert a4[0].target == "#ops"
+    assert a4[0].ttl_minutes == 30
+
+    a5 = parse_chat_rule_actions("屏蔽 #ops 2h")
+    assert len(a5) == 1
+    assert a5[0].target == "#ops"
+    assert a5[0].ttl_minutes == 120
+
+    # Trailing 内/里 immediately after TTL is stripped cleanly from targets
+    a_src = parse_chat_rule_actions("静默群聊30分钟内")
+    assert len(a_src) == 1
+    assert a_src[0].rule_kind == RuleKind.MUTE_SOURCE
+    assert a_src[0].source == EventSource.IM_GROUP
+    assert a_src[0].ttl_minutes == 30
+
+    a_topic = parse_chat_rule_actions("把团建屏蔽2小时内")
+    assert len(a_topic) == 1
+    assert a_topic[0].rule_kind == RuleKind.MUTE_TOPIC
+    assert a_topic[0].target == "团建"
+    assert a_topic[0].ttl_minutes == 120
+
+    # Non-TTL ASCII units (30ms / 100MB) must NEVER be misinterpreted as TTL
+    a_ms = parse_chat_rule_actions("提到30ms延迟就提醒")
+    assert len(a_ms) == 1
+    assert a_ms[0].rule_kind == RuleKind.WATCH_KEYWORD
+    assert a_ms[0].target == "30ms延迟"
+    assert a_ms[0].ttl_minutes is None
+
+    a_mb = parse_chat_rule_actions("提到100MB内存泄漏就提醒")
+    assert len(a_mb) == 1
+    assert a_mb[0].rule_kind == RuleKind.WATCH_KEYWORD
+    assert a_mb[0].target == "100MB内存泄漏"
+    assert a_mb[0].ttl_minutes is None
+
+
+def test_interrogative_guard_blocks_how_to_questions() -> None:
+    for q in (
+        "怎么屏蔽 #ops？",
+        "如何进入深度专注？",
+        "怎么清空所有规则",
+        "怎么清空规则",
+        "如何静音 #ads",
+        "怎么把 boss 设为 VIP？",
+    ):
+        assert parse_chat_rule_actions(q) == [], f"Unexpected mutation for question: {q}"
+
+
+def test_list_rules_queries_and_compound_add_list() -> None:
+    for query in (
+        "查看当前静默",
+        "看看有哪些屏蔽",
+        "列出目前关注",
+        "列出当前关注",
+        "目前有什么静音规则",
+        "当前有什么屏蔽规则？",
+        "显示当前 VIP",
+    ):
+        acts = parse_chat_rule_actions(query)
+        assert len(acts) == 1, f"Expected single LIST_RULES for {query!r}, got {acts}"
+        assert acts[0].action == RuleActionType.LIST_RULES
+
+    # Compound mutation + list must emit BOTH ADD_RULE and LIST_RULES
+    compound = parse_chat_rule_actions("把 #ops 屏蔽，再查看规则")
+    assert len(compound) == 2
+    assert compound[0].action == RuleActionType.ADD_RULE
+    assert compound[0].rule_kind == RuleKind.MUTE_CHANNEL
+    assert compound[0].target == "#ops"
+    assert compound[1].action == RuleActionType.LIST_RULES
+
+    compound2 = parse_chat_rule_actions("静默 #ops 30分钟，再看看有哪些屏蔽")
+    assert len(compound2) == 2
+    assert compound2[0].action == RuleActionType.ADD_RULE
+    assert compound2[0].target == "#ops"
+    assert compound2[0].ttl_minutes == 30
+    assert compound2[1].action == RuleActionType.LIST_RULES
+
+
+def test_clause_scoped_ttl_pending_prefix_and_focus_ttl_receipt() -> None:
+    # TTL in one action-bearing clause must NOT leak to unrelated clauses
+    acts = parse_chat_rule_actions("静默 #ads 30 分钟，另外把 boss 设为 VIP")
+    assert len(acts) == 2
+    assert acts[0].rule_kind == RuleKind.MUTE_CHANNEL
+    assert acts[0].target == "#ads"
+    assert acts[0].ttl_minutes == 30
+    assert acts[1].rule_kind == RuleKind.ADD_VIP
+    assert acts[1].target == "boss"
+    assert acts[1].ttl_minutes is None
+
+    # Standalone leading time-window prefix clause propagates as pending_ttl
+    prefixed1 = parse_chat_rule_actions("接下来30分钟，屏蔽 #ads，也静默 #chat")
+    assert len(prefixed1) == 2
+    assert [(a.rule_kind, a.target, a.ttl_minutes) for a in prefixed1] == [
+        (RuleKind.MUTE_CHANNEL, "#ads", 30),
+        (RuleKind.MUTE_CHANNEL, "#chat", 30),
+    ]
+
+    prefixed2 = parse_chat_rule_actions("未来 1 小时内，把 #ads 静默，同时屏蔽团建")
+    assert len(prefixed2) == 2
+    assert [(a.rule_kind, a.target, a.ttl_minutes) for a in prefixed2] == [
+        (RuleKind.MUTE_CHANNEL, "#ads", 60),
+        (RuleKind.MUTE_TOPIC, "团建", 60),
+    ]
+
+    # SET_FOCUS preserves ttl_minutes in RuleExecutionResult & Chinese receipt
+    clock = ManualClock(start_ms=5_000)
+    rs = DynamicRuleStore(clock=clock)
+    foc_acts = parse_chat_rule_actions("接下来 45 分钟进入深度专注")
+    assert len(foc_acts) == 1
+    assert foc_acts[0].action == RuleActionType.SET_FOCUS
+    assert foc_acts[0].ttl_minutes == 45
+
+    receipt = rs.apply_actions(foc_acts, now_ms=5_000)
+    assert receipt.focus_changed_to == FocusState.DEEP_WORK
+    assert receipt.focus_ttl_minutes == 45
+    assert any("(45分钟)" in msg for msg in receipt.applied)
+    assert "(45分钟)" in receipt.summary_text
+
+
+def test_dynamic_rule_store_dedup_clock_trust_atomic_tx_and_lock(tmp_path: Path) -> None:
+    import threading
+
+    from cool_breeze.core.schemas import EventEpisode
+
+    db_path = tmp_path / "hardened_rules.db"
+    clock = ManualClock(start_ms=10_000)
+    store = MemoryStore(db_path).open()
+    # Wrap store with a non-reentrant Lock spy to verify DynamicRuleStore acquires store.lock
+    # around SQLite calls without nested re-entrant acquisition deadlocks.
+    raw_lock = threading.Lock()
+    enter_count = 0
+
+    class _TrackingLock:
+        def __enter__(self) -> None:
+            nonlocal enter_count
+            acquired = raw_lock.acquire(blocking=False)
+            assert acquired, "Re-entrant acquisition deadlock detected on store.lock"
+            enter_count += 1
+
+        def __exit__(self, *exc_info: object) -> None:
+            raw_lock.release()
+
+    class _LockSpyStore:
+        def __init__(self, inner: MemoryStore) -> None:
+            self._inner = inner
+            self.lock = _TrackingLock()
+
+        @property
+        def connection(self):  # type: ignore[no-untyped-def]
+            return self._inner.connection
+
+    try:
+        spy_store = _LockSpyStore(store)
+        rs = DynamicRuleStore(store=spy_store, clock=clock)  # type: ignore[arg-type]
+        assert enter_count >= 1
+
+        # 1. #ops vs ops MUTE_CHANNEL upsert deduplication
+        r1 = rs.add_rule(kind=RuleKind.MUTE_CHANNEL, target="#ops", ttl_minutes=5, now_ms=10_000)
+        r2 = rs.add_rule(kind=RuleKind.MUTE_CHANNEL, target="ops", ttl_minutes=5, now_ms=10_000)
+        assert r2.rule_id == r1.rule_id
+        active = rs.list_active(now_ms=10_000)
+        assert len(active) == 1
+
+        # Also deduplicate ops -> #ops
+        r3 = rs.add_rule(kind=RuleKind.MUTE_CHANNEL, target="#ops", ttl_minutes=5, now_ms=10_000)
+        assert r3.rule_id == r1.rule_id
+        assert len(rs.list_active(now_ms=10_000)) == 1
+
+        # 2. Untrusted future event/episode timestamp passed without now_ms must NOT expire rule
+        future_ev = RawEvent(
+            event_id="ev-future",
+            timestamp_ms=10_000 + 60 * 60_000,  # +1 hour future-skewed event payload
+            source=EventSource.IM_GROUP,
+            channel_id="#ops",
+            sender="bot",
+            content="常规推广消息",
+        )
+        matched_ev = rs.match_mute(future_ev)
+        assert matched_ev is not None and matched_ev.rule_id == r1.rule_id
+        assert len(rs.list_active()) == 1
+
+        future_ep = EventEpisode(
+            episode_id="ep-future",
+            source=EventSource.IM_GROUP,
+            channel_id="#ops",
+            window_start_ms=10_000 + 60 * 60_000,
+            window_end_ms=10_000 + 60 * 60_000,
+            event_ids=["ev-future"],
+            merged_text="常规推广消息",
+            raw_count=1,
+        )
+        matched_ep = rs.match_episode_mute(future_ep)
+        assert matched_ep is not None and matched_ep.rule_id == r1.rule_id
+        assert len(rs.list_active()) == 1
+
+        # Same check for watch boost rule
+        rs.add_rule(kind=RuleKind.WATCH_KEYWORD, target="网关", ttl_minutes=5, now_ms=10_000)
+        boost_ev = RawEvent(
+            event_id="ev-boost-future",
+            timestamp_ms=10_000 + 60 * 60_000,
+            source=EventSource.IM_GROUP,
+            channel_id="#dev",
+            sender="alice",
+            content="网关状态更新",
+        )
+        assert rs.match_boost(boost_ev) == "dynamic_watch:网关"
+        boost_ep = EventEpisode(
+            episode_id="ep-boost-future",
+            source=EventSource.IM_GROUP,
+            channel_id="#dev",
+            window_start_ms=10_000 + 60 * 60_000,
+            window_end_ms=10_000 + 60 * 60_000,
+            event_ids=["ev-boost-future"],
+            merged_text="网关状态更新",
+            raw_count=1,
+        )
+        assert rs.match_episode_boost(boost_ep) == "dynamic_watch:网关"
+        assert len(rs.list_active()) == 2
+
+        # 3. Single atomic SQLite transaction in apply_actions() & undo_last()/_restore_snapshot()
+        before_batch = rs.list_active()
+        res = rs.apply_actions(
+            [
+                RuleAction(
+                    action=RuleActionType.ADD_RULE,
+                    rule_kind=RuleKind.MUTE_CHANNEL,
+                    target="#batch-a",
+                ),
+                RuleAction(
+                    action=RuleActionType.ADD_RULE,
+                    rule_kind=RuleKind.MUTE_CHANNEL,
+                    target="#batch-b",
+                ),
+            ]
+        )
+        assert len(res.changed_rule_ids) == 2
+        assert len(rs.list_active()) == len(before_batch) + 2
+
+        ok, _, after_undo = rs.undo_last()
+        assert ok is True
+        assert {r.rule_id for r in after_undo} == {r.rule_id for r in before_batch}
+
+        # 4. Mid-batch DB failure rolls back the entire SQLite transaction (no half-applied batch)
+        real_persist = rs._persist_rule
+        call_num = 0
+
+        def _fail_on_second(rule, *, commit: bool = True) -> None:  # type: ignore[no-untyped-def]
+            nonlocal call_num
+            call_num += 1
+            if call_num == 2:
+                raise RuntimeError("simulated mid-batch DB failure")
+            real_persist(rule, commit=commit)
+
+        rs._persist_rule = _fail_on_second  # type: ignore[method-assign]
+        try:
+            with pytest.raises(RuntimeError, match="simulated mid-batch DB failure"):
+                rs.apply_actions(
+                    [
+                        RuleAction(
+                            action=RuleActionType.ADD_RULE,
+                            rule_kind=RuleKind.MUTE_CHANNEL,
+                            target="#rollback-first",
+                        ),
+                        RuleAction(
+                            action=RuleActionType.ADD_RULE,
+                            rule_kind=RuleKind.MUTE_CHANNEL,
+                            target="#rollback-second",
+                        ),
+                    ]
+                )
+        finally:
+            rs._persist_rule = real_persist  # type: ignore[method-assign]
+
+        # Neither in-memory cache nor SQLite table contains #rollback-first
+        assert all(r.target != "#rollback-first" for r in rs.list_active())
+        rows = store.connection.execute(
+            "SELECT target FROM dynamic_rules WHERE active = 1"
+        ).fetchall()
+        assert all(row["target"] != "#rollback-first" for row in rows)
+    finally:
+        store.close()
+
+
+def test_codex_review_channel_scoped_list_query_and_in_memory_rule_lock() -> None:
+    import threading
+
+    # 1. Channel-scoped read-only list queries MUST stay LIST_RULES (never mutate `#ops`)
+    for q in (
+        "查看 #ops 的屏蔽规则？",
+        "查看 #ops 的强制静音规则",
+        "列出 #dev-ci 的静默规则",
+    ):
+        acts = parse_chat_rule_actions(q)
+        assert len(acts) == 1, f"Expected single LIST_RULES for {q!r}, got {acts}"
+        assert acts[0].action == RuleActionType.LIST_RULES
+
+    # 2. In-memory DynamicRuleStore(store=None) still synchronizes concurrent threads
+    clock = ManualClock(start_ms=10_000)
+    rs = DynamicRuleStore(store=None, clock=clock)
+    ev = RawEvent(
+        event_id="conc-1",
+        timestamp_ms=10_000,
+        source=EventSource.IM_GROUP,
+        channel_id="#ops",
+        sender="bot",
+        content="routine",
+    )
+    errors: list[BaseException] = []
+
+    def _writer() -> None:
+        try:
+            for idx in range(100):
+                rs.add_rule(kind=RuleKind.MUTE_TOPIC, target=f"topic-{idx % 10}", now_ms=10_000)
+                if idx % 5 == 0:
+                    rs.clear_all(now_ms=10_000)
+        except BaseException as exc:
+            errors.append(exc)
+
+    def _reader() -> None:
+        try:
+            for _ in range(200):
+                rs.match_mute(ev, now_ms=10_000)
+                rs.match_boost(ev, now_ms=10_000)
+        except BaseException as exc:
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_writer)
+    t2 = threading.Thread(target=_reader)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert errors == []

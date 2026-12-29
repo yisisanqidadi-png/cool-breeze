@@ -22,6 +22,7 @@ import json
 import math
 import re
 import secrets
+import sys
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,14 +32,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cool_breeze.adapters import (
     AdapterManager,
-    FocusAdapterConfig,
+    AnonymizerConfig,
     SystemTelemetryAdapter,
-    SystemTelemetryConfig,
     TraceRecorder,
     TraceRecorderConfig,
     WindowsFocusAdapter,
     WorkspaceWatchAdapter,
-    WorkspaceWatchConfig,
     build_multimodal_demo_events,
 )
 from cool_breeze.core import (
@@ -62,8 +61,12 @@ from cool_breeze.core import (
     UserFeedback,
     extract_llm_rule_actions,
     load_jsonl_events,
-    load_replay_config,
     parse_chat_rule_actions,
+)
+from cool_breeze.core.config import (
+    LiveConfig,
+    load_live_config,
+    resolve_default_config_path,
 )
 from cool_breeze.eval import (
     DEFAULT_SCENARIOS,
@@ -71,7 +74,14 @@ from cool_breeze.eval import (
     ScenarioId,
     build_scenario,
 )
-from cool_breeze.funnel import L1Evaluation, L2Outcome
+from cool_breeze.funnel import (
+    BilingualLexicalBackend,
+    EmbeddingBackend,
+    L1Evaluation,
+    L2Outcome,
+    NeuralEmbeddingBackend,
+    NeuralEmbeddingConfig,
+)
 from cool_breeze.llm import (
     LLMProvider,
     OpenAICompatConfig,
@@ -173,8 +183,12 @@ class DashboardConfig(BaseModel):
     default_speedup: float = Field(default=10.0, ge=0.5, le=60.0)
     enable_preemption: bool = True
     enable_l1: bool = True
+    l1_backend: Literal["lexical", "neural"] = "lexical"
+    neural_model_dir: Path | None = None
     # Explicitly opt-in to replaying local `data/captures/*.jsonl` in local demo_replay sessions
     allow_local_captures: bool = False
+    allow_non_loopback: bool = False
+    trusted_hosts: list[str] = Field(default_factory=list)
     # Local live mode settings (ignored in demo_replay for safe public hosting)
     local_base_url: str = "http://127.0.0.1:8080/v1"
     local_model: str = "Qwen3-4B-Instruct-2507-Q4_K_M"
@@ -236,7 +250,8 @@ class DashboardController:
 
     def __init__(self, config: DashboardConfig | None = None) -> None:
         self._config = config or DashboardConfig()
-        self._replay_cfg: ReplayConfig = self._load_base_replay_config()
+        self._live_cfg: LiveConfig = self._load_base_live_config()
+        self._replay_cfg: ReplayConfig = self._live_cfg.to_replay_config()
         self._lifecycle_lock = asyncio.Lock()
 
         self._runtime: CoolBreezeRuntime | None = None
@@ -246,6 +261,7 @@ class DashboardController:
         self._recorder: TraceRecorder | None = None
         self._replay_task: asyncio.Task[None] | None = None
         self._metrics_task: asyncio.Task[None] | None = None
+        self._focus_ttl_task: asyncio.Task[None] | None = None
 
         self._started = False
         self._replay_running = False
@@ -253,11 +269,22 @@ class DashboardController:
         self._replay_speedup: float = self._config.default_speedup
         self._replay_total_events: int = 0
         self._replay_published_events: int = 0
-        self._enable_preemption: bool = self._config.enable_preemption
-        self._enable_l1: bool = self._config.enable_l1
+        fields_set = self._config.model_fields_set
+        self._enable_preemption: bool = (
+            self._config.enable_preemption
+            if "enable_preemption" in fields_set
+            else self._replay_cfg.scheduler.enable_preemption
+        )
+        self._enable_l1: bool = (
+            self._config.enable_l1
+            if "enable_l1" in fields_set
+            else self._replay_cfg.l1.enabled
+        )
         self._session_epoch_ms: int = 0
         self._inject_seq: int = 0
         self._span_seq: int = 0
+        self._focus_generation: int = 0
+        self._focus_timer_event_id: str | None = None
 
         # Scripted replay feedback hooks (e.g. S5_feedback_adaptation) triggered strictly AFTER delivery
         self._replay_feedback_hooks: dict[str, list[FeedbackKind]] = {}
@@ -286,16 +313,14 @@ class DashboardController:
         self._ws_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._metrics_dirty = False
 
-    def _load_base_replay_config(self) -> ReplayConfig:
+    def _load_base_live_config(self) -> LiveConfig:
         cfg_path = self._config.replay_config_path
         if cfg_path is None:
-            default_path = self._config.repo_root / "configs" / "replay_sim.yaml"
-            if default_path.exists():
-                cfg_path = default_path
+            default_mode = "live" if self._config.mode == "local_live" else "replay"
+            cfg_path = resolve_default_config_path(self._config.repo_root, mode=default_mode)
         if cfg_path is not None and cfg_path.exists():
-            cfg, _ = load_replay_config(cfg_path)
-            return cfg
-        return ReplayConfig()
+            return load_live_config(cfg_path)
+        return LiveConfig(mode="live" if self._config.mode == "local_live" else "replay")
 
     @property
     def config(self) -> DashboardConfig:
@@ -335,38 +360,38 @@ class DashboardController:
         self._span_seq = 0
         self._last_l0_counters = (0, 0, 0, 0)
 
-    def _hydrate_persisted_live_memory(self) -> None:
-        """Restore persisted suppressed topics & pending deferred alerts from SQLite on startup."""
+    def _hydrate_persisted_live_memory_sync(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Read persisted suppressed topics & pending deferred alerts from SQLite."""
         rt = self._runtime
         if rt is None or rt.memory_store is None:
-            return
-        db = rt.memory_store.connection
+            return [], []
+        with rt.memory_store.lock:
+            db = rt.memory_store.connection
+            sup_rows = db.execute(
+                """SELECT source, channel_id, topic_key, weight_bias, consecutive_suppress
+                   FROM user_preferences
+                   WHERE auto_suppressed = 1"""
+            ).fetchall()
+            def_rows = db.execute(
+                """SELECT episode_id, topic_key, deferred_at_ms, decision_json
+                   FROM deferred_alerts
+                   WHERE flushed = 0
+                   ORDER BY deferred_at_ms ASC"""
+            ).fetchall()
 
-        sup_rows = db.execute(
-            """SELECT source, channel_id, topic_key, weight_bias, consecutive_suppress
-               FROM user_preferences
-               WHERE auto_suppressed = 1"""
-        ).fetchall()
+        suppressed: list[dict[str, Any]] = []
         for row in sup_rows:
-            src = str(row["source"])
-            ch = str(row["channel_id"])
-            topic = str(row["topic_key"])
-            key = f"{src}:{ch}:{topic}"
-            self._suppressed_topics[key] = {
-                "source": src,
-                "channel_id": ch,
-                "topic_key": topic,
-                "weight_bias": round(float(row["weight_bias"]), 3),
-                "consecutive_suppress": int(row["consecutive_suppress"]),
-                "auto_suppressed": True,
-            }
-
-        def_rows = db.execute(
-            """SELECT episode_id, topic_key, deferred_at_ms, decision_json
-               FROM deferred_alerts
-               WHERE flushed = 0
-               ORDER BY deferred_at_ms ASC"""
-        ).fetchall()
+            suppressed.append(
+                {
+                    "source": str(row["source"]),
+                    "channel_id": str(row["channel_id"]),
+                    "topic_key": str(row["topic_key"]),
+                    "weight_bias": round(float(row["weight_bias"]), 3),
+                    "consecutive_suppress": int(row["consecutive_suppress"]),
+                    "auto_suppressed": True,
+                }
+            )
+        deferred: list[dict[str, Any]] = []
         for row in def_rows:
             title = "待跟进事项"
             summary = ""
@@ -376,7 +401,7 @@ class DashboardController:
                 title = str(dec.get("title") or title)
                 summary = str(dec.get("summary") or "")
                 urgency = int(dec.get("urgency") or 3)
-            self._deferred_alerts.append(
+            deferred.append(
                 {
                     "episode_id": str(row["episode_id"]),
                     "topic_key": str(row["topic_key"]),
@@ -386,6 +411,20 @@ class DashboardController:
                     "deferred_at_ms": self._rel_ms(int(row["deferred_at_ms"])),
                 }
             )
+        return suppressed, deferred
+
+    async def _hydrate_persisted_live_memory(self) -> None:
+        """Restore persisted suppressed topics & pending deferred alerts from SQLite on startup."""
+        rt = self._runtime
+        if rt is None or rt.memory_store is None:
+            return
+        suppressed, deferred = await rt.memory_store.run(self._hydrate_persisted_live_memory_sync)
+        for item in suppressed:
+            key = f"{item['source']}:{item['channel_id']}:{item['topic_key']}"
+            self._suppressed_topics[key] = item
+        self._deferred_alerts.extend(deferred)
+        # Deterministically flush any already-aged offline deferred alerts before serving HTTP/WS.
+        await rt.flush_aged_deferred_now()
 
     def _broadcast(self, msg_type: str, data: dict[str, Any]) -> None:
         payload = {"type": msg_type, "data": data}
@@ -599,6 +638,9 @@ class DashboardController:
 
     def _on_focus_change(self, state: FocusState, event: RawEvent) -> None:
         self._focus_state = state
+        if event.event_id != self._focus_timer_event_id:
+            self._focus_generation += 1
+            self._cancel_focus_ttl_timer()
         self._broadcast(
             "focus_change",
             {
@@ -965,16 +1007,25 @@ class DashboardController:
                 "fg_sim_output_tokens": self._replay_cfg.fg_output_tokens,
             }
         )
+        l1_backend: EmbeddingBackend = (
+            NeuralEmbeddingBackend(
+                config=NeuralEmbeddingConfig(model_dir=self._config.neural_model_dir)
+            )
+            if self._config.l1_backend == "neural"
+            else BilingualLexicalBackend()
+        )
         runtime = CoolBreezeRuntime(
             provider=provider,
             clock=clock,
             l0_config=self._replay_cfg.l0,
             l1_config=l1_cfg,
+            l1_backend=l1_backend,
             l2_config=l2_cfg,
             scheduler_config=sched_cfg,
             working_memory_config=self._replay_cfg.working_memory,
             preference_config=self._replay_cfg.preference,
             memory_db_path=memory_db_path,
+            memory_wal_mode=self._live_cfg.memory.wal_mode,
             enable_sprint1=True,
             on_slot_event=self._on_slot_event,
             on_focus_change=self._on_focus_change,
@@ -986,7 +1037,15 @@ class DashboardController:
         await runtime.start()
         return runtime
 
+    def _cancel_focus_ttl_timer(self) -> None:
+        task = self._focus_ttl_task
+        self._focus_ttl_task = None
+        self._focus_timer_event_id = None
+        if task is not None and not task.done():
+            task.cancel()
+
     async def _stop_runtime_unlocked(self) -> None:
+        self._cancel_focus_ttl_timer()
         replay_task = self._replay_task
         self._replay_task = None
         self._replay_running = False
@@ -1025,20 +1084,60 @@ class DashboardController:
                     clock = RealClock()
                     self._clock = clock
                     self._session_epoch_ms = clock.now_ms()
-                    provider = OpenAICompatProvider(
-                        OpenAICompatConfig(
-                            base_url=self._config.local_base_url,
-                            model=self._config.local_model,
-                            api_key=self._config.local_api_key,
-                            trust_env=False,
-                        ),
-                        clock=clock,
+                    fields_set = self._config.model_fields_set
+                    eff_base_url = (
+                        self._config.local_base_url
+                        if "local_base_url" in fields_set
+                        else self._live_cfg.provider.base_url
                     )
+                    eff_model = (
+                        self._config.local_model
+                        if "local_model" in fields_set
+                        else self._live_cfg.provider.model
+                    )
+                    eff_api_key = (
+                        self._config.local_api_key
+                        if "local_api_key" in fields_set
+                        else self._live_cfg.provider.api_key
+                    )
+                    use_sim_live = (
+                        self._live_cfg.provider.kind == "sim"
+                        and "local_base_url" not in fields_set
+                    )
+                    provider: LLMProvider
+                    if use_sim_live:
+                        provider = ThrottledSimProvider(
+                            clock=clock,
+                            name=self._live_cfg.provider.name,
+                            ttft_ms=self._live_cfg.provider.ttft_ms,
+                            prefill_tokens_per_sec=self._live_cfg.provider.prefill_tokens_per_sec,
+                            decode_tokens_per_sec=self._live_cfg.provider.decode_tokens_per_sec,
+                            default_output_tokens=self._live_cfg.provider.bg_output_tokens,
+                        )
+                    else:
+                        provider = OpenAICompatProvider(
+                            OpenAICompatConfig(
+                                base_url=eff_base_url,
+                                model=eff_model,
+                                api_key=eff_api_key,
+                                timeout_sec=self._live_cfg.provider.timeout_sec,
+                                stream_include_usage=self._live_cfg.provider.stream_include_usage,
+                                trust_env=self._live_cfg.provider.trust_env,
+                            ),
+                            clock=clock,
+                        )
                     self._provider = provider
-                    db_path = self._config.local_memory_db or (
-                        self._config.repo_root / "data" / "breeze_memory.db"
-                    )
-                    db_path.parent.mkdir(parents=True, exist_ok=True)
+                    if self._config.local_memory_db is not None:
+                        db_path: Path | str = self._config.local_memory_db
+                    else:
+                        raw_db = self._live_cfg.memory.db_path
+                        if str(raw_db) == ":memory:":
+                            db_path = ":memory:"
+                        else:
+                            cand = Path(raw_db)
+                            db_path = cand if cand.is_absolute() else (self._config.repo_root / cand)
+                    if isinstance(db_path, Path):
+                        db_path.parent.mkdir(parents=True, exist_ok=True)
                     self._runtime = await self._build_and_start_runtime(
                         clock=clock,
                         provider=provider,
@@ -1046,35 +1145,70 @@ class DashboardController:
                         enable_l1=self._enable_l1,
                         memory_db_path=db_path,
                     )
-                    self._hydrate_persisted_live_memory()
+                    await self._hydrate_persisted_live_memory()
+
+                    if self._live_cfg.focus.initial_state != FocusState.IDLE:
+                        await self.set_focus_state(
+                            self._live_cfg.focus.initial_state,
+                            note="YAML initial focus state",
+                        )
 
                     mgr = AdapterManager(self._runtime.bus)
                     out_dir = self._config.capture_dir or (
-                        self._config.repo_root / "data" / "captures"
+                        self._live_cfg.adapters.recorder.output_dir
+                        if self._live_cfg.adapters.recorder.output_dir.is_absolute()
+                        else (self._config.repo_root / self._live_cfg.adapters.recorder.output_dir)
                     )
-                    if self._config.enable_focus_adapter:
-                        mgr.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
-                    if self._config.enable_telemetry_adapter:
-                        mgr.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
-                    if self._config.watch_paths:
+                    if self._config.enable_focus_adapter and sys.platform == "win32":
                         mgr.add(
-                            WorkspaceWatchAdapter(
-                                config=WorkspaceWatchConfig(
-                                    paths=self._config.watch_paths,
-                                    exclude_paths=[out_dir],
-                                ),
+                            WindowsFocusAdapter(
+                                config=self._live_cfg.adapters.windows_focus.config,
                                 clock=clock,
                             )
                         )
+                    if self._config.enable_telemetry_adapter:
+                        mgr.add(
+                            SystemTelemetryAdapter(
+                                config=self._live_cfg.adapters.device_telemetry.config,
+                                clock=clock,
+                            )
+                        )
+                    if self._config.watch_paths:
+                        merged_excludes = list(
+                            dict.fromkeys(
+                                [
+                                    *(
+                                        p.resolve()
+                                        for p in self._live_cfg.adapters.workspace_watch.config.exclude_paths
+                                    ),
+                                    out_dir.resolve(),
+                                ]
+                            )
+                        )
+                        ws_cfg = self._live_cfg.adapters.workspace_watch.config.model_copy(
+                            update={
+                                "paths": self._config.watch_paths,
+                                "exclude_paths": merged_excludes,
+                            }
+                        )
+                        mgr.add(WorkspaceWatchAdapter(config=ws_cfg, clock=clock))
                     if self._config.enable_trace_recorder:
-                        self._recorder = TraceRecorder(TraceRecorderConfig(output_dir=out_dir))
+                        self._recorder = TraceRecorder(
+                            TraceRecorderConfig(
+                                output_dir=out_dir,
+                                rotate_daily=self._live_cfg.adapters.recorder.rotate_daily,
+                                anonymizer=AnonymizerConfig(
+                                    enabled=self._live_cfg.adapters.recorder.anonymize
+                                ),
+                            )
+                        )
                         await self._recorder.start(self._runtime.bus)
                     await mgr.start_all()
                     self._adapter_manager = mgr
                     self._push_activity(
                         "system",
                         "Local Live 模式已就绪",
-                        f"模型端点 {self._config.local_base_url} ({self._config.local_model})",
+                        f"模型端点 {eff_base_url} ({eff_model})",
                     )
                 else:
                     clock = ScaledClock(start_ms=0, speedup=self._replay_speedup)
@@ -1276,10 +1410,41 @@ class DashboardController:
             raise RuntimeError("Runtime is not active")
         result = rt.rule_store.apply_actions(actions, now_ms=rt.clock.now_ms())
         if result.focus_changed_to is not None:
-            await self.set_focus_state(
+            focus_res = await self.set_focus_state(
                 result.focus_changed_to,
                 note=f"Chat 动态规则切换 ({origin})",
             )
+            focus_ttl = getattr(result, "focus_ttl_minutes", None)
+            if (
+                isinstance(focus_ttl, int)
+                and focus_ttl > 0
+                and result.focus_changed_to != FocusState.IDLE
+                and self._clock is not None
+            ):
+                target_rt = rt
+                target_clock = self._clock
+                self._focus_generation += 1
+                expected_gen = self._focus_generation
+                self._focus_timer_event_id = str(focus_res.get("event_id") or "")
+
+                async def _auto_revert_focus() -> None:
+                    try:
+                        await target_clock.sleep(focus_ttl * 60.0)
+                        if (
+                            self._runtime is target_rt
+                            and self._focus_generation == expected_gen
+                            and self._focus_state != FocusState.IDLE
+                        ):
+                            await self.set_focus_state(
+                                FocusState.IDLE,
+                                note=f"专注定时到期自动恢复 ({focus_ttl}分钟)",
+                            )
+                    except asyncio.CancelledError:
+                        return
+
+                self._focus_ttl_task = asyncio.create_task(
+                    _auto_revert_focus(), name="cb-focus-ttl"
+                )
         if result.changed_rule_ids or result.focus_changed_to is not None:
             payload = self.list_rules()
             self._broadcast("rules_updated", payload)
@@ -1562,6 +1727,7 @@ class DashboardController:
         self, state: FocusState, note: str = "UI manual switch"
     ) -> dict[str, Any]:
         """Publish a live `FOCUS_STATE` event onto the active runtime."""
+        self._cancel_focus_ttl_timer()
         rt = self._runtime
         clock = self._clock
         if rt is None or clock is None:

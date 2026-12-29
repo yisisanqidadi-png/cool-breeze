@@ -27,29 +27,35 @@ import httpx
 
 from cool_breeze import __version__
 from cool_breeze.adapters import (
+    AcousticOnlyTranscriber,
     AdapterManager,
     AnonymizerConfig,
     AudioVoiceAdapter,
-    AudioVoiceConfig,
     CameraVisionAdapter,
-    CameraVisionConfig,
     ConsoleNotifierSink,
-    FocusAdapterConfig,
+    FasterWhisperTranscriber,
     LocalWebhookAdapter,
+    OpenCVCameraProbe,
     SystemTelemetryAdapter,
-    SystemTelemetryConfig,
     TraceRecorder,
     TraceRecorderConfig,
-    WebhookAdapterConfig,
     WindowsFocusAdapter,
     WorkspaceWatchAdapter,
-    WorkspaceWatchConfig,
     merge_and_rebase_traces,
     rebase_trace_timestamps,
     summarize_trace_file,
 )
+from cool_breeze.adapters.audio_voice import AudioTranscriber
 from cool_breeze.adapters.system_telemetry import NativeTelemetryProbe
+from cool_breeze.adapters.webhook_ingress import WebhookAdapterConfig
+from cool_breeze.adapters.win_focus import FocusAdapterConfig
+from cool_breeze.adapters.workspace_watch import WorkspaceWatchConfig
 from cool_breeze.core.clock import RealClock
+from cool_breeze.core.config import (
+    LiveConfig,
+    load_live_config,
+    resolve_default_config_path,
+)
 from cool_breeze.core.runtime import (
     CoolBreezeRuntime,
     ReplayConfig,
@@ -58,6 +64,7 @@ from cool_breeze.core.runtime import (
     load_replay_config,
     run_replay_benchmark,
 )
+from cool_breeze.core.schemas import EventSource, FocusState, RawEvent
 from cool_breeze.eval import (
     DEFAULT_BASELINES,
     DEFAULT_SCENARIOS,
@@ -334,13 +341,61 @@ def collect_probe_report(
     }
 
 
+def _format_http_host_port(host: str, port: int) -> str:
+    clean = host.strip() or "127.0.0.1"
+    if ":" in clean and not clean.startswith("["):
+        return f"[{clean}]:{port}"
+    return f"{clean}:{port}"
+
+
+def _build_audio_transcriber(backend: str) -> AudioTranscriber:
+    norm = backend.strip().lower()
+    if norm in ("", "acoustic_only"):
+        return AcousticOnlyTranscriber()
+    if norm == "faster_whisper":
+        if importlib.util.find_spec("faster_whisper") is None:
+            raise SystemExit(
+                "audio_voice.asr_backend='faster_whisper' requires optional `[asr]` extra "
+                "(install `faster-whisper` or switch to 'acoustic_only')."
+            )
+        return FasterWhisperTranscriber()
+    raise SystemExit(f"Unsupported audio_voice.asr_backend: {backend!r}")
+
+
+def _resolve_path(raw: str | Path) -> Path:
+    return Path(raw).resolve()
+
+
+def _resolve_live_config_for_cli(
+    config_path: Path | None,
+    *,
+    default_mode: str,
+) -> LiveConfig:
+    """Load explicit `--config` or auto-discover default YAML profile (wheel-safe fallback)."""
+    if config_path is not None:
+        if not config_path.exists():
+            raise SystemExit(f"Config file not found: {config_path}")
+        return load_live_config(config_path)
+    mode_lit = "replay" if default_mode == "replay" else "live"
+    discovered = resolve_default_config_path(_default_repo_root(), mode=mode_lit)
+    if discovered is not None:
+        return load_live_config(discovered)
+    return LiveConfig(mode=mode_lit)
+
+
 async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
     """Run Cool Breeze headless event-driven Personal Agent daemon until stopped or timed out."""
-    cfg = ReplayConfig()
-    if args.config is not None:
-        if not args.config.exists():
-            raise SystemExit(f"Config file not found: {args.config}")
-        cfg, _ = load_replay_config(args.config)
+    live_cfg = _resolve_live_config_for_cli(
+        args.config,
+        default_mode="replay" if args.sim else "live",
+    )
+    cfg = live_cfg.to_replay_config()
+    l2_cfg = cfg.l2.model_copy(
+        update={
+            "bg_sim_output_tokens": cfg.bg_output_tokens,
+            "fg_sim_output_tokens": cfg.fg_output_tokens,
+        }
+    )
 
     clock = RealClock()
     l1_backend: EmbeddingBackend = (
@@ -349,8 +404,15 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
         else BilingualLexicalBackend()
     )
 
+    use_sim = bool(args.sim) or (
+        live_cfg.provider.kind == "sim" and args.base_url is None
+    )
+    eff_base_url = args.base_url if args.base_url is not None else live_cfg.provider.base_url
+    eff_model = args.model if args.model is not None else live_cfg.provider.model
+    eff_api_key = args.api_key if args.api_key is not None else live_cfg.provider.api_key
+
     provider: LLMProvider
-    if args.sim:
+    if use_sim:
         provider = ThrottledSimProvider(
             clock=clock,
             name="sim-daemon-local",
@@ -362,11 +424,14 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
     else:
         provider = OpenAICompatProvider(
             OpenAICompatConfig(
-                base_url=args.base_url,
-                model=args.model,
-                api_key=args.api_key,
-                trust_env=False,
-            )
+                base_url=eff_base_url,
+                model=eff_model,
+                api_key=eff_api_key,
+                timeout_sec=live_cfg.provider.timeout_sec,
+                stream_include_usage=live_cfg.provider.stream_include_usage,
+                trust_env=live_cfg.provider.trust_env,
+            ),
+            clock=clock,
         )
 
     sink = ConsoleNotifierSink()
@@ -376,82 +441,166 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
             outcome.decision,
             event_ids=list(outcome.episode.event_ids),
         )
+        if len(sink.delivered_decisions) > 200:
+            del sink.delivered_decisions[: len(sink.delivered_decisions) - 200]
 
     async def _on_deferred_flush(alerts: list[Any]) -> None:
         await sink.deliver_digest(alerts)
+        if len(sink.delivered_digests) > 200:
+            del sink.delivered_digests[: len(sink.delivered_digests) - 200]
 
-    db_path = Path(args.db) if args.db else ":memory:"
+    raw_db = args.db if args.db is not None else live_cfg.memory.db_path
+    db_path: Path | str = ":memory:" if str(raw_db) == ":memory:" else Path(raw_db)
     runtime = CoolBreezeRuntime(
         provider=provider,
         clock=clock,
         l0_config=cfg.l0,
         l1_config=cfg.l1,
         l1_backend=l1_backend,
-        l2_config=cfg.l2,
+        l2_config=l2_cfg,
         scheduler_config=cfg.scheduler,
         working_memory_config=cfg.working_memory,
         preference_config=cfg.preference,
         memory_db_path=db_path,
+        memory_wal_mode=live_cfg.memory.wal_mode,
         enable_sprint1=True,
         on_decision=_on_decision,
         on_deferred_flush=_on_deferred_flush,
     )
 
     manager = AdapterManager(runtime.bus)
-    out_dir = args.out_dir.resolve()
-    if not args.no_focus and sys.platform == "win32":
-        manager.add(WindowsFocusAdapter(config=FocusAdapterConfig(), clock=clock))
-    if not args.no_workspace:
-        watch_paths = [p.resolve() for p in (args.watch or [Path.cwd()])]
+    raw_out_dir = args.out_dir if args.out_dir is not None else live_cfg.adapters.recorder.output_dir
+    out_dir = _resolve_path(raw_out_dir)
+
+    focus_enabled = (not args.no_focus) and live_cfg.adapters.windows_focus.enabled
+    if focus_enabled and sys.platform == "win32":
         manager.add(
-            WorkspaceWatchAdapter(
-                config=WorkspaceWatchConfig(paths=watch_paths, exclude_paths=[out_dir]),
+            WindowsFocusAdapter(
+                config=live_cfg.adapters.windows_focus.config,
                 clock=clock,
             )
         )
-    webhook_adapter: LocalWebhookAdapter | None = None
-    if args.webhook_port is not None:
-        webhook_adapter = LocalWebhookAdapter(
-            config=WebhookAdapterConfig(
-                host="127.0.0.1",
-                port=args.webhook_port,
-                auth_token=args.webhook_token,
-            ),
-            clock=clock,
+
+    workspace_enabled = (not args.no_workspace) and (
+        bool(args.watch) or live_cfg.adapters.workspace_watch.enabled
+    )
+    if workspace_enabled:
+        yaml_paths = live_cfg.adapters.workspace_watch.config.paths
+        watch_paths = [_resolve_path(p) for p in (args.watch or yaml_paths or [Path.cwd()])]
+        merged_excludes = list(
+            dict.fromkeys(
+                [
+                    *(_resolve_path(p) for p in live_cfg.adapters.workspace_watch.config.exclude_paths),
+                    out_dir,
+                ]
+            )
         )
+        ws_cfg = live_cfg.adapters.workspace_watch.config.model_copy(
+            update={"paths": watch_paths, "exclude_paths": merged_excludes}
+        )
+        manager.add(WorkspaceWatchAdapter(config=ws_cfg, clock=clock))
+
+    webhook_adapter: LocalWebhookAdapter | None = None
+    webhook_host = live_cfg.adapters.local_webhook.config.host or "127.0.0.1"
+    webhook_enabled = args.webhook_port is not None or live_cfg.adapters.local_webhook.enabled
+    if webhook_enabled:
+        wh_cfg = live_cfg.adapters.local_webhook.config.model_copy(
+            update={
+                "host": webhook_host,
+                "port": (
+                    args.webhook_port
+                    if args.webhook_port is not None
+                    else live_cfg.adapters.local_webhook.config.port
+                ),
+                "auth_token": (
+                    args.webhook_token
+                    if args.webhook_token is not None
+                    else live_cfg.adapters.local_webhook.config.auth_token
+                ),
+            }
+        )
+        webhook_adapter = LocalWebhookAdapter(config=wh_cfg, clock=clock)
         manager.add(webhook_adapter)
-    if args.telemetry:
-        manager.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
-    if args.audio:
-        manager.add(AudioVoiceAdapter(config=AudioVoiceConfig(), clock=clock))
-    if args.camera:
-        manager.add(CameraVisionAdapter(config=CameraVisionConfig(), clock=clock))
+
+    telemetry_enabled = (not args.no_telemetry) and (
+        bool(args.telemetry) or live_cfg.adapters.device_telemetry.enabled
+    )
+    if telemetry_enabled:
+        manager.add(
+            SystemTelemetryAdapter(
+                config=live_cfg.adapters.device_telemetry.config,
+                clock=clock,
+            )
+        )
+
+    audio_enabled = bool(args.audio) or live_cfg.adapters.audio_voice.enabled
+    if audio_enabled:
+        transcriber = _build_audio_transcriber(live_cfg.adapters.audio_voice.asr_backend)
+        manager.add(
+            AudioVoiceAdapter(
+                config=live_cfg.adapters.audio_voice.config,
+                transcriber=transcriber,
+                clock=clock,
+            )
+        )
+
+    camera_enabled = bool(args.camera) or live_cfg.adapters.camera_vision.enabled
+    if camera_enabled:
+        cam_sec = live_cfg.adapters.camera_vision
+        manager.add(
+            CameraVisionAdapter(
+                config=cam_sec.config,
+                probe=OpenCVCameraProbe(
+                    camera_index=cam_sec.camera_index,
+                    poll_interval_ms=cam_sec.poll_interval_ms,
+                    clock=clock,
+                ),
+                clock=clock,
+            )
+        )
 
     recorder: TraceRecorder | None = None
-    if args.record:
+    record_enabled = (not args.no_record) and (
+        bool(args.record) or live_cfg.adapters.recorder.enabled
+    )
+    if record_enabled:
         recorder = TraceRecorder(
             TraceRecorderConfig(
                 output_dir=out_dir,
-                anonymizer=AnonymizerConfig(),
+                rotate_daily=live_cfg.adapters.recorder.rotate_daily,
+                anonymizer=AnonymizerConfig(enabled=live_cfg.adapters.recorder.anonymize),
             )
         )
 
     webhook_url: str | None = None
     try:
         await runtime.start()
+        if live_cfg.focus.initial_state != FocusState.IDLE:
+            await runtime.publish(
+                RawEvent(
+                    event_id="init-focus",
+                    timestamp_ms=clock.now_ms(),
+                    source=EventSource.FOCUS_STATE,
+                    channel_id="desktop",
+                    sender="config",
+                    content=f"focus_state={live_cfg.focus.initial_state.value}",
+                    metadata={"focus_state": live_cfg.focus.initial_state.value},
+                )
+            )
         if recorder is not None:
             await recorder.start(runtime.bus)
         await manager.start_all()
 
         webhook_url = (
-            f"http://127.0.0.1:{webhook_adapter.bound_port}/events"
+            f"http://{_format_http_host_port(webhook_host, webhook_adapter.bound_port)}/events"
             if webhook_adapter is not None and webhook_adapter.bound_port is not None
             else None
         )
         if not args.quiet:
+            cfg_label = str(live_cfg.source_path) if live_cfg.source_path else "defaults"
             print(
                 f"[Cool Breeze v{__version__}] Headless daemon started | "
-                f"provider={provider.name} | l1={l1_backend.name} | "
+                f"config={cfg_label} | provider={provider.name} | l1={l1_backend.name} | "
                 f"adapters={[a.name for a in manager.adapters]}"
             )
             if webhook_url:
@@ -477,13 +626,15 @@ async def run_daemon_session(args: argparse.Namespace) -> dict[str, Any]:
                 await provider.aclose()
 
     summary = {
+        "config_source": str(live_cfg.source_path) if live_cfg.source_path else None,
         "provider": provider.name,
         "l1_backend": l1_backend.name,
         "adapters": [a.name for a in manager.adapters],
         "webhook_url": webhook_url,
+        "db_path": str(db_path),
         "l0_events_in": runtime.coalescer.stats.total_in,
-        "decisions": len(runtime.decisions),
-        "errors": len(runtime.errors),
+        "decisions": runtime.total_decisions,
+        "errors": runtime.total_errors,
     }
     if not args.quiet:
         print(f"[Cool Breeze] Daemon stopped: {json.dumps(summary, ensure_ascii=False)}")
@@ -546,10 +697,16 @@ async def _run_record_command(args: argparse.Namespace) -> dict[str, Any]:
             )
         )
     if args.telemetry:
+        from cool_breeze.adapters.system_telemetry import SystemTelemetryConfig
+
         manager.add(SystemTelemetryAdapter(config=SystemTelemetryConfig(), clock=clock))
     if args.audio:
+        from cool_breeze.adapters.audio_voice import AudioVoiceConfig
+
         manager.add(AudioVoiceAdapter(config=AudioVoiceConfig(), clock=clock))
     if args.camera:
+        from cool_breeze.adapters.camera_vision import CameraVisionConfig
+
         manager.add(CameraVisionAdapter(config=CameraVisionConfig(), clock=clock))
 
     summary_path: Path | None = None
@@ -594,10 +751,11 @@ def _cmd_replay(args: argparse.Namespace) -> None:
 
 def _cmd_bench(args: argparse.Namespace) -> None:
     cfg = ReplayConfig()
-    if args.config is not None:
-        if not args.config.exists():
-            raise SystemExit(f"Replay config file not found: {args.config}")
-        cfg, _ = load_replay_config(args.config)
+    cfg_path = args.config or resolve_default_config_path(_default_repo_root(), mode="replay")
+    if args.config is not None and not args.config.exists():
+        raise SystemExit(f"Replay config file not found: {args.config}")
+    if cfg_path is not None and cfg_path.exists():
+        cfg, _ = load_replay_config(cfg_path)
 
     default_suite = V2_SCENARIOS if args.suite == "v2" else DEFAULT_SCENARIOS
     scenario_ids = (
@@ -730,23 +888,70 @@ def _cmd_dashboard(args: argparse.Namespace) -> None:
         )
 
     repo_root = _default_repo_root()
-    if args.config is not None and not args.config.exists():
-        raise SystemExit(f"Replay config file not found: {args.config}")
-    cfg_path = args.config if args.config else None
-    cfg = DashboardConfig(
-        mode=args.mode,
-        repo_root=repo_root,
-        replay_config_path=cfg_path,
-        default_scenario=args.scenario,
-        default_speedup=args.speedup,
-        allow_local_captures=bool(args.allow_local_captures and args.mode == "demo_replay"),
-        local_base_url=args.base_url,
-        local_model=args.model,
-        enable_focus_adapter=not args.no_focus,
-        enable_telemetry_adapter=args.telemetry,
-        watch_paths=[p.resolve() for p in (args.watch or [])],
-        enable_trace_recorder=args.record,
+    live_cfg = _resolve_live_config_for_cli(
+        args.config,
+        default_mode="live" if args.mode == "local_live" else "replay",
     )
+    trusted_hosts: list[str] = []
+    if args.allow_non_loopback:
+        bind_h = args.host.strip()
+        if bind_h and bind_h not in ("0.0.0.0", "::", "*"):
+            trusted_hosts.append(bind_h)
+    cfg_kwargs: dict[str, Any] = {
+        "mode": args.mode,
+        "repo_root": repo_root,
+        "replay_config_path": live_cfg.source_path,
+        "default_scenario": args.scenario,
+        "default_speedup": args.speedup,
+        "allow_local_captures": bool(args.allow_local_captures and args.mode == "demo_replay"),
+        "allow_non_loopback": bool(args.allow_non_loopback),
+        "trusted_hosts": trusted_hosts,
+        "l1_backend": args.l1_backend,
+        "neural_model_dir": args.neural_model_dir,
+    }
+    if args.mode == "local_live":
+        cfg_kwargs["local_base_url"] = (
+            args.base_url if args.base_url is not None else live_cfg.provider.base_url
+        )
+        cfg_kwargs["local_model"] = (
+            args.model if args.model is not None else live_cfg.provider.model
+        )
+        cfg_kwargs["local_api_key"] = live_cfg.provider.api_key
+        if args.db is not None:
+            cfg_kwargs["local_memory_db"] = Path(args.db)
+        else:
+            raw_db = live_cfg.memory.db_path
+            if raw_db and str(raw_db) != ":memory:":
+                db_p = Path(raw_db)
+                cfg_kwargs["local_memory_db"] = (
+                    db_p if db_p.is_absolute() else (repo_root / db_p)
+                )
+        cfg_kwargs["enable_focus_adapter"] = (
+            (not args.no_focus) and live_cfg.adapters.windows_focus.enabled
+        )
+        cfg_kwargs["enable_telemetry_adapter"] = (not args.no_telemetry) and (
+            bool(args.telemetry) or live_cfg.adapters.device_telemetry.enabled
+        )
+        cfg_kwargs["enable_trace_recorder"] = (not args.no_record) and (
+            bool(args.record) or live_cfg.adapters.recorder.enabled
+        )
+        if args.watch:
+            cfg_kwargs["watch_paths"] = [p.resolve() for p in args.watch]
+        elif live_cfg.adapters.workspace_watch.enabled and live_cfg.adapters.workspace_watch.config.paths:
+            cfg_kwargs["watch_paths"] = [
+                p.resolve() for p in live_cfg.adapters.workspace_watch.config.paths
+            ]
+    else:
+        if args.base_url is not None:
+            cfg_kwargs["local_base_url"] = args.base_url
+        if args.model is not None:
+            cfg_kwargs["local_model"] = args.model
+        cfg_kwargs["enable_focus_adapter"] = not args.no_focus
+        cfg_kwargs["enable_telemetry_adapter"] = bool(args.telemetry)
+        cfg_kwargs["watch_paths"] = [p.resolve() for p in (args.watch or [])]
+        cfg_kwargs["enable_trace_recorder"] = bool(args.record)
+
+    cfg = DashboardConfig(**cfg_kwargs)
     app = create_app(cfg)
     print(f"[Cool Breeze v{__version__}] Starting {args.mode} dashboard at http://{args.host}:{args.port}/")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
@@ -775,9 +980,6 @@ async def _run_mcp_command(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the unified `cool-breeze` multi-subcommand ArgumentParser."""
-    repo_root = _default_repo_root()
-    default_sim_cfg = repo_root / "configs" / "replay_sim.yaml"
-
     parser = argparse.ArgumentParser(
         prog="cool-breeze",
         description="Cool Breeze — Event-driven Personal Agent framework for low-concurrency local LLMs.",
@@ -791,24 +993,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 1. run (headless daemon)
     p_run = sub.add_parser("run", help="Run headless event-driven Personal Agent daemon.")
-    p_run.add_argument("--config", type=Path, default=default_sim_cfg)
+    p_run.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="YAML profile (auto-loads configs/local_ai_pc_225h.yaml for live or replay_sim.yaml for --sim).",
+    )
     p_run.add_argument("--sim", action="store_true", help="Use offline ThrottledSimProvider (zero GPU).")
-    p_run.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
-    p_run.add_argument("--model", default="Qwen3-4B-Instruct-2507-Q4_K_M")
-    p_run.add_argument("--api-key", default="local-no-key")
-    p_run.add_argument("--db", default="data/breeze_memory.db", help="SQLite WAL+FTS5 DB path or ':memory:'.")
+    p_run.add_argument("--base-url", default=None)
+    p_run.add_argument("--model", default=None)
+    p_run.add_argument("--api-key", default=None)
+    p_run.add_argument("--db", default=None, help="SQLite WAL+FTS5 DB path or ':memory:' (overrides YAML).")
     p_run.add_argument("--l1-backend", choices=("lexical", "neural"), default="lexical")
     p_run.add_argument("--neural-model-dir", type=Path, default=None)
     p_run.add_argument("--watch", type=Path, action="append", default=None)
     p_run.add_argument("--no-focus", action="store_true")
     p_run.add_argument("--no-workspace", action="store_true")
     p_run.add_argument("--telemetry", action="store_true")
+    p_run.add_argument("--no-telemetry", action="store_true")
     p_run.add_argument("--audio", action="store_true")
     p_run.add_argument("--camera", action="store_true")
     p_run.add_argument("--webhook-port", type=int, default=None)
     p_run.add_argument("--webhook-token", default=None)
     p_run.add_argument("--record", action="store_true")
-    p_run.add_argument("--out-dir", type=Path, default=Path("data/captures"))
+    p_run.add_argument("--no-record", action="store_true")
+    p_run.add_argument("--out-dir", type=Path, default=None)
     p_run.add_argument("--duration-sec", type=float, default=None)
     p_run.add_argument("--quiet", action="store_true")
 
@@ -820,7 +1029,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 3. bench
     p_bench = sub.add_parser("bench", help="Run BreezeBench-v1 / v2 ablation benchmark.")
     p_bench.add_argument("--suite", choices=("v1", "v2"), default="v2")
-    p_bench.add_argument("--config", type=Path, default=default_sim_cfg)
+    p_bench.add_argument("--config", type=Path, default=None)
     p_bench.add_argument("--scenarios", nargs="+", choices=[s.value for s in V2_SCENARIOS], default=None)
     p_bench.add_argument("--baselines", nargs="+", choices=[b.value for b in DEFAULT_BASELINES], default=None)
     p_bench.add_argument("--l1-backend", choices=("lexical", "neural"), default="lexical")
@@ -839,17 +1048,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_dash.add_argument("--mode", choices=("demo_replay", "local_live"), default="demo_replay")
     p_dash.add_argument("--host", default="127.0.0.1")
     p_dash.add_argument("--port", type=int, default=7860)
-    p_dash.add_argument("--config", type=Path, default=default_sim_cfg)
+    p_dash.add_argument("--config", type=Path, default=None)
     p_dash.add_argument("--scenario", default="S3_fg_bg_preemption")
     p_dash.add_argument("--speedup", type=float, default=10.0)
     p_dash.add_argument("--allow-local-captures", action="store_true")
     p_dash.add_argument("--allow-non-loopback", action="store_true")
-    p_dash.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
-    p_dash.add_argument("--model", default="Qwen3-4B-Instruct-2507-Q4_K_M")
+    p_dash.add_argument("--base-url", default=None)
+    p_dash.add_argument("--model", default=None)
+    p_dash.add_argument("--db", default=None)
+    p_dash.add_argument("--l1-backend", choices=("lexical", "neural"), default="lexical")
+    p_dash.add_argument("--neural-model-dir", type=Path, default=None)
     p_dash.add_argument("--watch", type=Path, action="append", default=None)
     p_dash.add_argument("--no-focus", action="store_true")
     p_dash.add_argument("--telemetry", action="store_true")
+    p_dash.add_argument("--no-telemetry", action="store_true")
     p_dash.add_argument("--record", action="store_true")
+    p_dash.add_argument("--no-record", action="store_true")
 
     # 5. record
     p_rec = sub.add_parser("record", help="Record read-only anonymized trace or merge/rebase captures.")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from queue import Empty, SimpleQueue
+
 from pydantic import BaseModel, Field
 
 from cool_breeze.core.clock import Clock, RealClock
@@ -24,6 +26,8 @@ class PreferenceConfig(BaseModel):
     min_bias: float = Field(default=-0.80, ge=-1, le=0)
     max_bias: float = Field(default=0.50, ge=0, le=1)
     default_max_defer_ms: int = Field(default=1_800_000, ge=0)
+    defer_urgencies_during_focus: tuple[int, ...] = (3, 4)
+    always_interrupt_urgency: int = Field(default=5, ge=1, le=5)
 
 
 class PreferenceEngine:
@@ -37,16 +41,18 @@ class PreferenceEngine:
         self.store = store
         self.config = config or PreferenceConfig()
         self.clock = clock or RealClock()
+        self._failed_claims: SimpleQueue[list[int]] = SimpleQueue()
 
     def get_signal(self, source: EventSource, channel_id: str, topic_key: str) -> PreferenceSignal:
-        row = self.store.connection.execute(
-            """SELECT weight_bias, useful_count, snooze_count, suppress_count,
-                      consecutive_suppress, auto_suppressed
-               FROM user_preferences
-               WHERE source=? AND channel_id=? AND topic_key IN (?, '*')
-               ORDER BY topic_key = ? DESC LIMIT 1""",
-            (source, channel_id, topic_key, topic_key),
-        ).fetchone()
+        with self.store.lock:
+            row = self.store.connection.execute(
+                """SELECT weight_bias, useful_count, snooze_count, suppress_count,
+                          consecutive_suppress, auto_suppressed
+                   FROM user_preferences
+                   WHERE source=? AND channel_id=? AND topic_key IN (?, '*')
+                   ORDER BY topic_key = ? DESC LIMIT 1""",
+                (source, channel_id, topic_key, topic_key),
+            ).fetchone()
         return PreferenceSignal(
             source=source,
             channel_id=channel_id,
@@ -63,9 +69,8 @@ class PreferenceEngine:
         topic_key: str,
     ) -> PreferenceSignal:
         """Claim the feedback ID and update only its exact topic in one transaction."""
-        db = self.store.connection
         key = (source, channel_id, topic_key)
-        with db:
+        with self.store.lock, self.store.connection as db:
             logged = db.execute(
                 """INSERT INTO feedback_log
                    (feedback_id, episode_id, source, channel_id, topic_key, kind, note, timestamp_ms)
@@ -130,17 +135,20 @@ class PreferenceEngine:
         cooldown: CooldownResult | None = None,
         auto_suppressed: bool = False,
     ) -> ReminderAction:
-        if auto_suppressed and urgency < 5:
+        interrupt_floor = self.config.always_interrupt_urgency
+        if auto_suppressed and urgency < interrupt_floor:
             return ReminderAction.SILENT_LOG
         if cooldown is not None and cooldown.suppressed:
             return ReminderAction.SILENT_LOG
-        if urgency >= 5:
+        if urgency >= interrupt_floor:
             return ReminderAction.INTERRUPT
         if urgency <= 2:
             return ReminderAction.SILENT_LOG
         if focus_state == FocusState.IDLE:
             return ReminderAction.INTERRUPT
-        return ReminderAction.DEFER_DIGEST
+        if urgency in self.config.defer_urgencies_during_focus:
+            return ReminderAction.DEFER_DIGEST
+        return ReminderAction.SILENT_LOG
 
     def enqueue_deferred(
         self,
@@ -152,8 +160,7 @@ class PreferenceEngine:
         now_ms: int | None = None,
     ) -> DeferredAlert:
         now = self.clock.now_ms() if now_ms is None else now_ms
-        db = self.store.connection
-        with db:
+        with self.store.lock, self.store.connection as db:
             cursor = db.execute(
                 """INSERT INTO deferred_alerts
                    (episode_id, source, channel_id, topic_key, deferred_at_ms, decision_json)
@@ -187,8 +194,8 @@ class PreferenceEngine:
         """Claim due rows atomically and validate every decision before committing."""
         now = self.clock.now_ms() if now_ms is None else now_ms
         age = self.config.default_max_defer_ms if max_age_ms is None else max_age_ms
-        db = self.store.connection
-        with db:
+        with self.store.lock, self.store.connection as db:
+            self.restore_failed_claims()
             rows = db.execute(
                 """UPDATE deferred_alerts SET flushed=1
                    WHERE flushed=0 AND (? OR deferred_at_ms <= ?)
@@ -203,11 +210,29 @@ class PreferenceEngine:
                 alerts.append(DeferredAlert(**values, decision=decision))
             return sorted(alerts, key=lambda alert: (alert.deferred_at_ms, alert.defer_id))
 
+    def queue_failed_claims(self, defer_ids: list[int]) -> None:
+        """Make a failed delivery visible before the SQLite worker gets its next turn."""
+        self._failed_claims.put(defer_ids)
+
+    def restore_failed_claims(self) -> None:
+        """Serialize queued rollbacks with both synchronous reads and worker claims."""
+        with self.store.lock:
+            while True:
+                try:
+                    ids = self._failed_claims.get_nowait()
+                except Empty:
+                    return
+                try:
+                    self.unflush_deferred(ids)
+                except Exception:
+                    self._failed_claims.put(ids)
+                    raise
+
     def unflush_deferred(self, defer_ids: list[int]) -> int:
         """Release failed delivery claims for retry, returning the number restored."""
         if not defer_ids:
             return 0
-        with self.store.connection as db:
+        with self.store.lock, self.store.connection as db:
             return db.executemany(
                 "UPDATE deferred_alerts SET flushed=0 WHERE defer_id=? AND flushed=1",
                 ((defer_id,) for defer_id in defer_ids),
@@ -216,7 +241,9 @@ class PreferenceEngine:
     def next_deferred_deadline_ms(self, *, max_age_ms: int | None = None) -> int | None:
         """Return the earliest pending alert's absolute expiry time."""
         age = self.config.default_max_defer_ms if max_age_ms is None else max_age_ms
-        oldest = self.store.connection.execute(
-            "SELECT MIN(deferred_at_ms) FROM deferred_alerts WHERE flushed=0"
-        ).fetchone()[0]
+        with self.store.lock:
+            self.restore_failed_claims()
+            oldest = self.store.connection.execute(
+                "SELECT MIN(deferred_at_ms) FROM deferred_alerts WHERE flushed=0"
+            ).fetchone()[0]
         return None if oldest is None else oldest + age

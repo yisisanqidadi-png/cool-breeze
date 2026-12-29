@@ -13,6 +13,7 @@ import contextlib
 import json
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +81,7 @@ class TraceRecorder:
         self._stats = TraceRecorderStats()
         self._sub: Subscription[RawEvent] | None = None
         self._task: asyncio.Task[None] | None = None
+        self._executor: ThreadPoolExecutor | None = None
         self._fh: TextIO | None = None
         self._current_path: Path | None = None
         self._current_date_tag: str = ""
@@ -139,19 +141,32 @@ class TraceRecorder:
                 highest_part = part_num
                 latest_path = entry
 
-        last_ts = 0
         if latest_path is not None:
-            with contextlib.suppress(OSError, ValueError, json.JSONDecodeError):
-                raw_lines = [
-                    ln
-                    for ln in latest_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-                    if ln.strip()
-                ]
-                if raw_lines:
-                    payload = json.loads(raw_lines[-1])
-                    if isinstance(payload, dict) and isinstance(payload.get("timestamp_ms"), int):
-                        last_ts = max(0, payload["timestamp_ms"])
-        return highest_part, last_ts
+            # A crash can leave a partial JSON object or UTF-8 sequence at EOF, while a
+            # valid event can exceed 64 KiB; progressively widen the tail read up to cap.
+            with contextlib.suppress(OSError), latest_path.open("rb") as fh:
+                size = fh.seek(0, 2)
+                max_tail = min(size, 2 * 1024 * 1024)
+                tail_size = min(size, 64 * 1024)
+                while tail_size > 0:
+                    start_pos = max(0, size - tail_size)
+                    fh.seek(start_pos)
+                    raw_lines = fh.read(size - start_pos).splitlines()
+                    # Drop the leading partial line unless we read from byte 0.
+                    candidates = raw_lines[1:] if start_pos > 0 and len(raw_lines) > 1 else raw_lines
+                    for line in reversed(candidates):
+                        if not line.strip():
+                            continue
+                        try:
+                            payload = json.loads(line)
+                        except (ValueError, RecursionError):
+                            continue
+                        if isinstance(payload, dict) and type(payload.get("timestamp_ms")) is int:
+                            return highest_part, max(0, payload["timestamp_ms"])
+                    if start_pos == 0 or tail_size >= max_tail:
+                        break
+                    tail_size = min(max_tail, tail_size * 4)
+        return highest_part, 0
 
     def _ensure_file_open(self, timestamp_ms: int, next_line_bytes: int) -> TextIO:
         date_tag = self._date_tag_for_ms(timestamp_ms) if self._config.rotate_daily else "session"
@@ -273,10 +288,16 @@ class TraceRecorder:
             self._consume_loop(sub), name="cool-breeze-trace-recorder"
         )
 
+    def _get_executor(self) -> ThreadPoolExecutor:
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cb-recorder")
+        return self._executor
+
     async def _consume_loop(self, sub: Subscription[RawEvent]) -> None:
+        loop = asyncio.get_running_loop()
         async for event in sub:
             try:
-                self.record_event_sync(event)
+                await loop.run_in_executor(self._get_executor(), self.record_event_sync, event)
             except Exception:
                 # Never allow a single malformed payload to crash the consumer and stall publishers.
                 continue
@@ -355,6 +376,19 @@ class TraceRecorder:
             "last_session": self._stats.to_dict(),
         }
 
+    def _write_full_series_summary(self) -> Path | None:
+        """Flush the last part before reading the completed series on the recorder worker."""
+        self._close_current_file()
+        if not self._config.write_summary_on_stop or self._current_path is None:
+            return None
+        date_tag = self._current_date_tag or "session"
+        summary_path = self._config.output_dir / f"{self._config.file_prefix}_{date_tag}.summary.json"
+        payload = self._build_full_series_summary(summary_path)
+        summary_path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        return summary_path
+
     async def stop(self) -> Path | None:
         """Close subscription, drain remaining events, close file, and write full-series summary."""
         self._running = False
@@ -365,27 +399,19 @@ class TraceRecorder:
 
         task = self._task
         self._task = None
-        if task is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-
-        self._close_current_file()
-        summary_path: Path | None = None
-        if self._config.write_summary_on_stop and self._current_path is not None:
-            date_tag = self._current_date_tag or "session"
-            summary_path = (
-                self._config.output_dir
-                / f"{self._config.file_prefix}_{date_tag}.summary.json"
+        try:
+            if task is not None:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            if self._executor is None and self._current_path is None:
+                return None
+            return await asyncio.get_running_loop().run_in_executor(
+                self._get_executor(), self._write_full_series_summary
             )
-            summary_payload = await asyncio.to_thread(
-                self._build_full_series_summary, summary_path
-            )
-            await asyncio.to_thread(
-                summary_path.write_text,
-                json.dumps(summary_payload, indent=2, ensure_ascii=False) + "\n",
-                "utf-8",
-            )
-        return summary_path
+        finally:
+            executor, self._executor = self._executor, None
+            if executor is not None:
+                await asyncio.to_thread(executor.shutdown, wait=True)
 
     async def __aenter__(self) -> Self:
         return self

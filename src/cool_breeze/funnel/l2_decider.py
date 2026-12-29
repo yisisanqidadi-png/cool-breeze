@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +30,8 @@ from cool_breeze.core.schemas import (
     ReminderAction,
 )
 from cool_breeze.scheduler.preemptive_pool import PreemptivePool
+
+T = TypeVar("T")
 
 L2_SYSTEM_PROMPT = (
     "Cool Breeze L2 triage. Reply ONLY JSON: "
@@ -385,6 +388,7 @@ class L2Decider:
         working_memory: WorkingMemoryProtocol | None = None,
         preference_engine: PreferenceEngineProtocol | None = None,
         focus_state_getter: Callable[[], FocusState] | None = None,
+        offload_db: bool = False,
     ) -> None:
         self._pool = pool
         self._clock = clock
@@ -392,6 +396,8 @@ class L2Decider:
         self._working_memory = working_memory
         self._preference_engine = preference_engine
         self._focus_state_getter = focus_state_getter
+        self._offload_db = offload_db
+        self._decision_lock = asyncio.Lock()
         self._stats = L2Stats()
         self._request_seq = 0
 
@@ -403,6 +409,19 @@ class L2Decider:
     def stats(self) -> L2Stats:
         """Return a snapshot copy of current L2 statistics."""
         return self._stats.model_copy()
+
+    async def _db_call(
+        self,
+        owner: WorkingMemoryProtocol | PreferenceEngineProtocol,
+        fn: Callable[..., T],
+        *args: Any,
+        **kwargs: Any,
+    ) -> T:
+        if self._offload_db:
+            run = getattr(getattr(owner, "store", None), "run", None)
+            if callable(run):
+                return await run(fn, *args, **kwargs)
+        return fn(*args, **kwargs)
 
     def build_request(
         self,
@@ -596,7 +615,9 @@ class L2Decider:
             )
         elif self._working_memory is not None and self._config.max_memory_hits > 0:
             hits = list(
-                self._working_memory.retrieve_related(
+                await self._db_call(
+                    self._working_memory,
+                    self._working_memory.retrieve_related,
                     episode,
                     now_ms=now_ms,
                     limit=self._config.max_memory_hits,
@@ -618,6 +639,23 @@ class L2Decider:
             related_hits=hits,
         )
         llm_result = await self._pool.submit(request)
+        # A second decision must not pass the same cooldown check while the
+        # first awaits record_alert_sent. Keep retrieval and inference concurrent.
+        async with self._decision_lock:
+            return await self._finalize(
+                episode, request, llm_result, hits, topic_fp, focus_state, focus_state_getter
+            )
+
+    async def _finalize(
+        self,
+        episode: EventEpisode,
+        request: LLMRequest,
+        llm_result: LLMResult,
+        hits: list[MemoryHit],
+        topic_fp: str,
+        focus_state: FocusState,
+        focus_state_getter: Callable[[], FocusState] | None,
+    ) -> L2Outcome:
         now_ms = self._clock.now_ms()
 
         parsed_decision, used_fallback = parse_decision_json(
@@ -686,7 +724,9 @@ class L2Decider:
 
         cooldown: CooldownResult | None = None
         if self._working_memory is not None:
-            cooldown = self._working_memory.check_cooldown(
+            cooldown = await self._db_call(
+                self._working_memory,
+                self._working_memory.check_cooldown,
                 topic_fp,
                 urgency=urgency,
                 now_ms=now_ms,
@@ -696,29 +736,25 @@ class L2Decider:
             if cooldown.escalated:
                 self._stats.cooldown_escalated_count += 1
 
-        getter = (
-            focus_state_getter
-            if focus_state_getter is not None
-            else self._focus_state_getter
-        )
-        effective_focus = getter() if getter is not None else focus_state
+        auto_suppressed = False
+        if self._preference_engine is not None:
+            signal = await self._db_call(
+                self._preference_engine,
+                self._preference_engine.get_signal,
+                episode.source,
+                episode.channel_id,
+                topic_fp,
+            )
+            auto_suppressed = signal.auto_suppressed
 
         if llm_result.shed:
             # Budget-shed P3 episodes: when PreferenceEngine is attached, preserve as DEFER_DIGEST
             # (subject to cooldown/suppression) with a real episode summary; otherwise fall back to
             # SILENT_LOG. Never pollute WorkingMemory with placeholder text.
-            shed_suppressed = False
-            if self._preference_engine is not None:
-                sig_shed = self._preference_engine.get_signal(
-                    episode.source,
-                    episode.channel_id,
-                    topic_fp,
-                )
-                shed_suppressed = sig_shed.auto_suppressed
             if (
                 self._preference_engine is None
                 or (cooldown is not None and cooldown.suppressed)
-                or shed_suppressed
+                or auto_suppressed
             ):
                 final_action = ReminderAction.SILENT_LOG
             else:
@@ -737,7 +773,9 @@ class L2Decider:
             )
             deferred: DeferredAlert | None = None
             if final_action == ReminderAction.DEFER_DIGEST and self._preference_engine is not None:
-                deferred = self._preference_engine.enqueue_deferred(
+                deferred = await self._db_call(
+                    self._preference_engine,
+                    self._preference_engine.enqueue_deferred,
                     final_decision,
                     source=episode.source,
                     channel_id=episode.channel_id,
@@ -759,17 +797,38 @@ class L2Decider:
                 used_fallback=used_fallback,
             )
 
-        if self._preference_engine is not None:
-            signal = self._preference_engine.get_signal(
-                episode.source,
-                episode.channel_id,
-                topic_fp,
+        if self._working_memory is not None:
+            effective_private = bool(request.metadata.get("privacy_sensitive", False))
+            recorded_episode = (
+                episode.model_copy(
+                    update={"metadata": {**episode.metadata, "privacy_sensitive": True}}
+                )
+                if effective_private
+                and not bool(episode.metadata.get("privacy_sensitive", False))
+                else episode
             )
+            await self._db_call(
+                self._working_memory,
+                self._working_memory.record_episode,
+                recorded_episode,
+                summary=parsed_decision.summary,
+                urgency=urgency,
+                now_ms=now_ms,
+            )
+
+        # Re-read focus after asynchronous DB work, immediately before routing.
+        getter = (
+            focus_state_getter
+            if focus_state_getter is not None
+            else self._focus_state_getter
+        )
+        effective_focus = getter() if getter is not None else focus_state
+        if self._preference_engine is not None:
             final_action = self._preference_engine.route_action(
                 urgency=urgency,
                 focus_state=effective_focus,
                 cooldown=cooldown,
-                auto_suppressed=signal.auto_suppressed,
+                auto_suppressed=auto_suppressed,
             )
         else:
             final_action = _route_action_fallback(
@@ -793,33 +852,21 @@ class L2Decider:
             completion_tokens=llm_result.completion_tokens,
         )
 
-        if self._working_memory is not None:
-            effective_private = bool(request.metadata.get("privacy_sensitive", False))
-            recorded_episode = (
-                episode.model_copy(
-                    update={"metadata": {**episode.metadata, "privacy_sensitive": True}}
-                )
-                if effective_private
-                and not bool(episode.metadata.get("privacy_sensitive", False))
-                else episode
-            )
-            self._working_memory.record_episode(
-                recorded_episode,
-                summary=final_decision.summary,
+        if self._working_memory is not None and final_action == ReminderAction.INTERRUPT:
+            await self._db_call(
+                self._working_memory,
+                self._working_memory.record_alert_sent,
+                topic_fp,
+                episode_id=episode.episode_id,
                 urgency=final_decision.urgency,
                 now_ms=now_ms,
             )
-            if final_action == ReminderAction.INTERRUPT:
-                self._working_memory.record_alert_sent(
-                    topic_fp,
-                    episode_id=episode.episode_id,
-                    urgency=final_decision.urgency,
-                    now_ms=now_ms,
-                )
 
         deferred: DeferredAlert | None = None
         if final_action == ReminderAction.DEFER_DIGEST and self._preference_engine is not None:
-            deferred = self._preference_engine.enqueue_deferred(
+            deferred = await self._db_call(
+                self._preference_engine,
+                self._preference_engine.enqueue_deferred,
                 final_decision,
                 source=episode.source,
                 channel_id=episode.channel_id,

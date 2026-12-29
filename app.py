@@ -27,15 +27,29 @@ _mode = os.environ.get("COOL_BREEZE_MODE", "demo_replay").strip()
 if _mode not in ("demo_replay", "local_live"):
     _mode = "demo_replay"
 
-app = create_app(
-    DashboardConfig(
-        mode=_mode,  # type: ignore[arg-type]
-        repo_root=REPO_ROOT,
-        allow_local_captures=False,
-        local_base_url=os.environ.get("COOL_BREEZE_BASE_URL", "http://127.0.0.1:8080/v1"),
-        local_model=os.environ.get("COOL_BREEZE_MODEL", "Qwen3-4B-Instruct-2507-Q4_K_M"),
-    )
-)
+_allow_non_loopback = os.environ.get("COOL_BREEZE_ALLOW_NON_LOOPBACK", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+_trusted_hosts: list[str] = []
+if _allow_non_loopback:
+    _env_h = os.environ.get("COOL_BREEZE_HOST", "").strip()
+    if _env_h and _env_h not in ("0.0.0.0", "::", "*"):
+        _trusted_hosts.append(_env_h)
+_cfg_kwargs: dict[str, object] = {
+    "mode": _mode,
+    "repo_root": REPO_ROOT,
+    "allow_local_captures": False,
+    "allow_non_loopback": _allow_non_loopback,
+    "trusted_hosts": _trusted_hosts,
+}
+if env_base_url := os.environ.get("COOL_BREEZE_BASE_URL", "").strip():
+    _cfg_kwargs["local_base_url"] = env_base_url
+if env_model := os.environ.get("COOL_BREEZE_MODEL", "").strip():
+    _cfg_kwargs["local_model"] = env_model
+
+app = create_app(DashboardConfig(**_cfg_kwargs))  # type: ignore[arg-type]
 
 if _mode == "demo_replay":
     from fastapi.responses import JSONResponse
@@ -74,15 +88,10 @@ def resolve_bind_host(mode: str, env_host: str | None, *, allow_non_loopback: bo
 if __name__ == "__main__":
     import uvicorn
 
-    allow_non_loopback = os.environ.get("COOL_BREEZE_ALLOW_NON_LOOPBACK", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
     host = resolve_bind_host(
         _mode,
         os.environ.get("COOL_BREEZE_HOST"),
-        allow_non_loopback=allow_non_loopback,
+        allow_non_loopback=_allow_non_loopback,
     )
     port = int(
         os.environ.get("COOL_BREEZE_PORT")

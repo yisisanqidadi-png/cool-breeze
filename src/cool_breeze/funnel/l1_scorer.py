@@ -27,6 +27,7 @@ from cool_breeze.core.memory_types import (
     WorkingMemoryProtocol,
 )
 from cool_breeze.core.schemas import EventEpisode, EventSource, Priority, RawEvent
+from cool_breeze.funnel.l0_coalescer import _sanitize_event_metadata
 
 if TYPE_CHECKING:
     from cool_breeze.core.rules import DynamicRuleStore
@@ -584,7 +585,9 @@ class L1Scorer:
                 except (TypeError, ValueError):
                     ts_ms = episode.window_end_ms
                 entry_meta = entry.get("metadata")
-                clean_meta = dict(entry_meta) if isinstance(entry_meta, dict) else {}
+                clean_meta = _sanitize_event_metadata(
+                    entry_meta if isinstance(entry_meta, dict) else {}, episode.source
+                )
                 sender = entry.get("sender")
                 if isinstance(sender, str) and sender.strip():
                     clean_meta["senders"] = [sender.strip()]
@@ -685,11 +688,9 @@ class L1Scorer:
         any_private = False
         for item, _, _ in kept:
             kept_ids.extend(item.event_ids)
-            if bool(item.metadata.get("privacy_sensitive", False)):
-                any_private = True
-            for k, v in item.metadata.items():
-                if k != "senders":
-                    kept_meta[k] = v
+            clean = _sanitize_event_metadata(item.metadata, episode.source)
+            any_private |= clean.get("privacy_sensitive") is True
+            kept_meta.update(clean)
             senders = item.metadata.get("senders")
             sender_val = senders[0] if isinstance(senders, list) and senders else ""
             if sender_val and sender_val not in seen_senders:
@@ -701,24 +702,27 @@ class L1Scorer:
                     "text": item.merged_text,
                     "sender": sender_val,
                     "timestamp_ms": item.window_end_ms,
-                    "metadata": {k: v for k, v in item.metadata.items() if k != "senders"},
+                    "metadata": clean,
                 }
             )
         if kept_senders:
             kept_meta["senders"] = kept_senders
         if any_private:
             kept_meta["privacy_sensitive"] = True
-        for passthrough_key in (
-            "fast_track_reason",
-            "urgent_reason",
-            "trigger_event_id",
-            "trigger_text",
-            "trigger_sender",
-            "trigger_timestamp_ms",
-            "trigger_metadata",
-        ):
-            if passthrough_key in episode.metadata:
-                kept_meta[passthrough_key] = episode.metadata[passthrough_key]
+        if episode.metadata.get("trigger_event_id") in kept_ids:
+            for key in (
+                "trigger_event_id",
+                "trigger_text",
+                "trigger_sender",
+                "trigger_timestamp_ms",
+            ):
+                if key in episode.metadata:
+                    kept_meta[key] = episode.metadata[key]
+            trigger_meta = episode.metadata.get("trigger_metadata")
+            if isinstance(trigger_meta, dict):
+                kept_meta["trigger_metadata"] = _sanitize_event_metadata(
+                    trigger_meta, episode.source
+                )
         if len(kept_entries) > 1:
             kept_meta["event_entries"] = kept_entries
 
@@ -991,7 +995,11 @@ class L1Scorer:
                     )
                 if status == "filtered" and filtered is not None:
                     active_episode, rescued_primary, rescued_topic, rescued_sig = filtered
-                    if signal.auto_suppressed or trigger_ep is None:
+                    if (
+                        signal.auto_suppressed
+                        or trigger_ep is None
+                        or "trigger_event_id" not in active_episode.metadata
+                    ):
                         primary_ep, topic_key, signal = (
                             rescued_primary,
                             rescued_topic,

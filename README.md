@@ -3,13 +3,13 @@
 **Calm Intelligence Under High-Frequency Noise**  
 *低并发本地模型下的事件驱动 Personal Agent 框架与高频信号处理（ModelScope AIHT2027 Track 5.1）*
 
-[![Version: v0.5.0](https://img.shields.io/badge/Version-v0.5.0-0EA5E9)](pyproject.toml)
+[![Version: v0.5.1](https://img.shields.io/badge/Version-v0.5.1-0EA5E9)](pyproject.toml)
 [![CI](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml/badge.svg)](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 [![Track: AIHT2027 5.1](https://img.shields.io/badge/ModelScope-AIHT2027%20Track%205.1-624AFF)](https://modelscope.cn/)
 [![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T%20%2B%20NPU-0071C5)](https://www.intel.com/)
-[![Tests: 314 passed](https://img.shields.io/badge/Tests-314%20passed-22C55E)](tests/)
+[![Tests: 351 passed](https://img.shields.io/badge/Tests-351%20passed-22C55E)](tests/)
 [![ModelScope Studio](https://img.shields.io/badge/ModelScope-Live%20Studio-624AFF)](https://modelscope.cn/studios/star1794/Coolbrezze)
 
 > **GitHub 仓库**: [https://github.com/yisisanqidadi-png/cool-breeze](https://github.com/yisisanqidadi-png/cool-breeze)  

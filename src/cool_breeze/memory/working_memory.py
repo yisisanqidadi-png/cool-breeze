@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from cool_breeze.core.clock import Clock, RealClock
 from cool_breeze.core.memory_types import CooldownResult, MemoryHit
-from cool_breeze.core.schemas import EventEpisode
+from cool_breeze.core.schemas import EventEpisode, EventSource
 from cool_breeze.memory.store import MemoryStore, tokenize_bilingual
 
 _L0_HEADER = re.compile(r"^\[\d{2}:\d{2}:\d{2} \| [^\]\n]*\]\s*", re.MULTILINE)
@@ -126,9 +126,11 @@ class WorkingMemory:
         if entities is None:
             entities = self.extract_entities(text, episode.metadata)
         tokens = tokenize_bilingual(f"{text} {summary}")
-        privacy_flag = int(bool(episode.metadata.get("privacy_sensitive", False)))
-        db = self.store.connection
-        with db:
+        is_private = bool(episode.metadata.get("privacy_sensitive", False)) or (
+            episode.source in (EventSource.AUDIO_VOICE, EventSource.CAMERA_VISION)
+            and episode.metadata.get("privacy_sensitive") is not False
+        )
+        with self.store.lock, self.store.connection as db:
             db.execute(
                 """INSERT INTO working_episodes
                    (episode_id, source, channel_id, timestamp_ms, summary, entities_json,
@@ -148,7 +150,7 @@ class WorkingMemory:
                     json.dumps(entities, ensure_ascii=False),
                     " ".join(tokens),
                     urgency,
-                    privacy_flag,
+                    int(is_private),
                 ),
             )
             norm_entities = list(
@@ -197,99 +199,100 @@ class WorkingMemory:
         if not tokens and not entities:
             return []
 
-        db = self.store.connection
-        use_fts = self.store.fts5_available
-        # Bound SQLite IN/FTS5 parameters cleanly (avoids 32k variable limit & O(N) OR-query stalls).
-        sorted_entities = sorted(entities)[:64]
-        ranked_tokens = sorted(tokens, key=lambda t: (-len(t), t))[:48]
-        ent_placeholders = ", ".join("?" for _ in sorted_entities)
+        with self.store.lock:
+            db = self.store.connection
+            use_fts = self.store.fts5_available
+            # Bound SQLite IN/FTS5 parameters cleanly (avoids 32k variable limit & O(N) OR-query stalls).
+            sorted_entities = sorted(entities)[:64]
+            ranked_tokens = sorted(tokens, key=lambda t: (-len(t), t))[:48]
+            ent_placeholders = ", ".join("?" for _ in sorted_entities)
 
-        # Indexed retrieval: combine FTS5 matches + indexed entity table without full-window scan.
-        if use_fts and ranked_tokens and sorted_entities:
-            query = " OR ".join(f'"{token}"' for token in ranked_tokens)
-            rows = db.execute(
-                f"""WITH fts_matches AS MATERIALIZED (
-                       SELECT rowid, -bm25(working_episodes_fts) AS score
-                       FROM working_episodes_fts WHERE working_episodes_fts MATCH ?
-                   ),
-                   entity_matches AS MATERIALIZED (
-                       SELECT episode_id, COUNT(*) AS entity_overlap
-                       FROM working_episode_entities
-                       WHERE entity IN ({ent_placeholders})
-                       GROUP BY episode_id
-                   ),
-                   candidate_rows AS (
-                       SELECT rowid FROM fts_matches
-                       UNION
-                       SELECT e.rowid FROM working_episodes e
-                       JOIN entity_matches em ON em.episode_id = e.episode_id
-                   )
-                   SELECT e.*, COALESCE(m.score, 0.0) AS score,
-                          COALESCE(em.entity_overlap, 0) AS entity_overlap
-                   FROM candidate_rows c
-                   JOIN working_episodes e ON e.rowid = c.rowid
-                   LEFT JOIN fts_matches m ON m.rowid = e.rowid
-                   LEFT JOIN entity_matches em ON em.episode_id = e.episode_id
-                   WHERE e.timestamp_ms BETWEEN ? AND ? AND e.episode_id != ?
-                     AND e.urgency >= ?""",
-                (query, *sorted_entities, now - window, now, episode.episode_id, min_urgency),
-            )
-        elif use_fts and ranked_tokens:
-            query = " OR ".join(f'"{token}"' for token in ranked_tokens)
-            rows = db.execute(
-                """WITH fts_matches AS MATERIALIZED (
-                       SELECT rowid, -bm25(working_episodes_fts) AS score
-                       FROM working_episodes_fts WHERE working_episodes_fts MATCH ?
-                   )
-                   SELECT e.*, m.score AS score, 0 AS entity_overlap
-                   FROM fts_matches m
-                   JOIN working_episodes e ON e.rowid = m.rowid
-                   WHERE e.timestamp_ms BETWEEN ? AND ? AND e.episode_id != ?
-                     AND e.urgency >= ?""",
-                (query, now - window, now, episode.episode_id, min_urgency),
-            )
-        elif sorted_entities and (not ranked_tokens):
-            rows = db.execute(
-                f"""WITH entity_matches AS MATERIALIZED (
-                       SELECT episode_id, COUNT(*) AS entity_overlap
-                       FROM working_episode_entities
-                       WHERE entity IN ({ent_placeholders})
-                       GROUP BY episode_id
-                   )
-                   SELECT e.*, 0.0 AS score, em.entity_overlap AS entity_overlap
-                   FROM entity_matches em
-                   JOIN working_episodes e ON e.episode_id = em.episode_id
-                   WHERE e.timestamp_ms BETWEEN ? AND ? AND e.episode_id != ?
-                     AND e.urgency >= ?""",
-                (*sorted_entities, now - window, now, episode.episode_id, min_urgency),
-            )
-        else:
-            rows = db.execute(
-                """SELECT *, 0.0 AS score, 0 AS entity_overlap FROM working_episodes
-                   WHERE timestamp_ms BETWEEN ? AND ? AND episode_id != ?
-                     AND urgency >= ?""",
-                (now - window, now, episode.episode_id, min_urgency),
-            )
+            # Indexed retrieval: combine FTS5 matches + indexed entity table without full-window scan.
+            if use_fts and ranked_tokens and sorted_entities:
+                query = " OR ".join(f'"{token}"' for token in ranked_tokens)
+                rows = db.execute(
+                    f"""WITH fts_matches AS MATERIALIZED (
+                           SELECT rowid, -bm25(working_episodes_fts) AS score
+                           FROM working_episodes_fts WHERE working_episodes_fts MATCH ?
+                       ),
+                       entity_matches AS MATERIALIZED (
+                           SELECT episode_id, COUNT(*) AS entity_overlap
+                           FROM working_episode_entities
+                           WHERE entity IN ({ent_placeholders})
+                           GROUP BY episode_id
+                       ),
+                       candidate_rows AS (
+                           SELECT rowid FROM fts_matches
+                           UNION
+                           SELECT e.rowid FROM working_episodes e
+                           JOIN entity_matches em ON em.episode_id = e.episode_id
+                       )
+                       SELECT e.*, COALESCE(m.score, 0.0) AS score,
+                              COALESCE(em.entity_overlap, 0) AS entity_overlap
+                       FROM candidate_rows c
+                       JOIN working_episodes e ON e.rowid = c.rowid
+                       LEFT JOIN fts_matches m ON m.rowid = e.rowid
+                       LEFT JOIN entity_matches em ON em.episode_id = e.episode_id
+                       WHERE e.timestamp_ms BETWEEN ? AND ? AND e.episode_id != ?
+                         AND e.urgency >= ?""",
+                    (query, *sorted_entities, now - window, now, episode.episode_id, min_urgency),
+                )
+            elif use_fts and ranked_tokens:
+                query = " OR ".join(f'"{token}"' for token in ranked_tokens)
+                rows = db.execute(
+                    """WITH fts_matches AS MATERIALIZED (
+                           SELECT rowid, -bm25(working_episodes_fts) AS score
+                           FROM working_episodes_fts WHERE working_episodes_fts MATCH ?
+                       )
+                       SELECT e.*, m.score AS score, 0 AS entity_overlap
+                       FROM fts_matches m
+                       JOIN working_episodes e ON e.rowid = m.rowid
+                       WHERE e.timestamp_ms BETWEEN ? AND ? AND e.episode_id != ?
+                         AND e.urgency >= ?""",
+                    (query, now - window, now, episode.episode_id, min_urgency),
+                )
+            elif sorted_entities and (not ranked_tokens):
+                rows = db.execute(
+                    f"""WITH entity_matches AS MATERIALIZED (
+                           SELECT episode_id, COUNT(*) AS entity_overlap
+                           FROM working_episode_entities
+                           WHERE entity IN ({ent_placeholders})
+                           GROUP BY episode_id
+                       )
+                       SELECT e.*, 0.0 AS score, em.entity_overlap AS entity_overlap
+                       FROM entity_matches em
+                       JOIN working_episodes e ON e.episode_id = em.episode_id
+                       WHERE e.timestamp_ms BETWEEN ? AND ? AND e.episode_id != ?
+                         AND e.urgency >= ?""",
+                    (*sorted_entities, now - window, now, episode.episode_id, min_urgency),
+                )
+            else:
+                rows = db.execute(
+                    """SELECT *, 0.0 AS score, 0 AS entity_overlap FROM working_episodes
+                       WHERE timestamp_ms BETWEEN ? AND ? AND episode_id != ?
+                         AND urgency >= ?""",
+                    (now - window, now, episode.episode_id, min_urgency),
+                )
 
-        candidates = []
-        for row in rows:
-            stored = json.loads(row["entities_json"])
-            if use_fts and (tokens or sorted_entities):
-                overlap = int(row["entity_overlap"])
-            else:
-                overlap = len(entities.intersection(entity.lower() for entity in stored))
-            row_meaningful = {
-                tok
-                for tok in str(row["search_tokens"]).split()
-                if tok not in _RETRIEVAL_STOPWORDS and (not tok.isascii() or len(tok) >= 2)
-            }
-            matched_tokens = tokens.intersection(row_meaningful) if tokens else set()
-            if use_fts:
-                words = (row["score"] or 0.0) if matched_tokens else 0.0
-            else:
-                words = float(len(matched_tokens))
-            if words or overlap:
-                candidates.append((row, stored, words, overlap, len(matched_tokens)))
+            candidates = []
+            for row in rows:
+                stored = json.loads(row["entities_json"])
+                if use_fts and (tokens or sorted_entities):
+                    overlap = int(row["entity_overlap"])
+                else:
+                    overlap = len(entities.intersection(entity.lower() for entity in stored))
+                row_meaningful = {
+                    tok
+                    for tok in str(row["search_tokens"]).split()
+                    if tok not in _RETRIEVAL_STOPWORDS and (not tok.isascii() or len(tok) >= 2)
+                }
+                matched_tokens = tokens.intersection(row_meaningful) if tokens else set()
+                if use_fts:
+                    words = (row["score"] or 0.0) if matched_tokens else 0.0
+                else:
+                    words = float(len(matched_tokens))
+                if words or overlap:
+                    candidates.append((row, stored, words, overlap, len(matched_tokens)))
 
         # BM25 magnitudes depend on corpus frequency. Normalize relative to the best
         # match and weight by query coverage so lone incidental tokens never saturate relevance.
@@ -333,13 +336,14 @@ class WorkingMemory:
             return []
         now = self.clock.now_ms() if now_ms is None else now_ms
         window = self.config.working_window_ms
-        rows = self.store.connection.execute(
-            """SELECT * FROM working_episodes
-               WHERE timestamp_ms BETWEEN ? AND ? AND urgency >= ?
-               ORDER BY timestamp_ms DESC, rowid DESC
-               LIMIT ?""",
-            (now - window, now, min_urgency, limit),
-        ).fetchall()
+        with self.store.lock:
+            rows = self.store.connection.execute(
+                """SELECT * FROM working_episodes
+                   WHERE timestamp_ms BETWEEN ? AND ? AND urgency >= ?
+                   ORDER BY timestamp_ms DESC, rowid DESC
+                   LIMIT ?""",
+                (now - window, now, min_urgency, limit),
+            ).fetchall()
         hits: list[MemoryHit] = []
         for row in rows:
             stored = json.loads(row["entities_json"])
@@ -367,10 +371,11 @@ class WorkingMemory:
         now_ms: int | None = None,
     ) -> CooldownResult:
         now = self.clock.now_ms() if now_ms is None else now_ms
-        row = self.store.connection.execute(
-            "SELECT last_sent_ms, max_urgency_sent FROM alert_history WHERE topic_fingerprint=?",
-            (topic_fingerprint,),
-        ).fetchone()
+        with self.store.lock:
+            row = self.store.connection.execute(
+                "SELECT last_sent_ms, max_urgency_sent FROM alert_history WHERE topic_fingerprint=?",
+                (topic_fingerprint,),
+            ).fetchone()
         if row is None:
             return CooldownResult(topic_fingerprint=topic_fingerprint, suppressed=False)
         last_sent, peak = row
@@ -394,8 +399,7 @@ class WorkingMemory:
         now_ms: int | None = None,
     ) -> None:
         now = self.clock.now_ms() if now_ms is None else now_ms
-        db = self.store.connection
-        with db:
+        with self.store.lock, self.store.connection as db:
             db.execute(
                 """INSERT INTO alert_history
                    (topic_fingerprint, last_episode_id, last_sent_ms, max_urgency_sent)

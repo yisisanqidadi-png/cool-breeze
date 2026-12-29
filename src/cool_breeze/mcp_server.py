@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import sys
 from pathlib import Path
 from typing import Any, Literal, Never, Self
@@ -155,6 +154,7 @@ class CoolBreezeMCPServer:
         self.preference_engine = PreferenceEngine(self.store, clock=self.clock)
         self.anonymizer = TraceAnonymizer()
         self.current_focus_state = FocusState.IDLE
+        self._focus_expires_at_ms: int | None = None
         self.rule_store: DynamicRuleStore
         self._data_version: int | None = None
         self._pending_claimed_defer_ids: list[int] = []
@@ -301,11 +301,22 @@ class CoolBreezeMCPServer:
             clean = clean.replace("[REDACTED]]", "[REDACTED]")
         return clean
 
+    def _resolve_focus_state(self) -> FocusState:
+        """Return active session-local focus state, reverting to IDLE once timed focus expires."""
+        if (
+            self._focus_expires_at_ms is not None
+            and self.clock.now_ms() >= self._focus_expires_at_ms
+        ):
+            self.current_focus_state = FocusState.IDLE
+            self._focus_expires_at_ms = None
+        return self.current_focus_state
+
     def _status(self, include_hardware_probe: bool = False) -> dict[str, Any]:
         db = self.store.connection
+        focus_now = self._resolve_focus_state()
         payload = {
             "version": __version__,
-            "current_focus_state": self.current_focus_state.value,
+            "current_focus_state": focus_now.value,
             "focus_state_scope": "mcp_session_local",
             **self._rules(_Rules()),
             "pending_deferred_alerts": db.execute(
@@ -401,19 +412,24 @@ class CoolBreezeMCPServer:
             command = args.command.strip()
             if not command:
                 raise _ToolError("apply_nl requires a command.")
-            # The parser needs a word boundary after 分钟/小时 and otherwise treats
-            # verbs quoted in explanatory questions as imperatives.
-            command = re.sub(r"(\d\s*(?:分钟|个?小时))(?=[\u4e00-\u9fff])", r"\1 ", command)
             actions = parse_chat_rule_actions(command)
-            if command.startswith(("为什么", "为啥", "怎么", "如何")):
-                actions = []
             receipt = rules.apply_actions(actions)
             if receipt.focus_changed_to is not None:
                 self.current_focus_state = receipt.focus_changed_to
+                if (
+                    receipt.focus_changed_to != FocusState.IDLE
+                    and receipt.focus_ttl_minutes is not None
+                ):
+                    self._focus_expires_at_ms = (
+                        self.clock.now_ms() + receipt.focus_ttl_minutes * 60_000
+                    )
+                else:
+                    self._focus_expires_at_ms = None
             payload.update(
                 applied_messages=receipt.applied,
                 changed_rule_ids=receipt.changed_rule_ids,
                 focus_changed_to=receipt.focus_changed_to,
+                focus_ttl_minutes=receipt.focus_ttl_minutes,
             )
         elif args.operation == "undo":
             ok, message, _ = rules.undo_last()
@@ -488,6 +504,7 @@ class CoolBreezeMCPServer:
         )
         if focus is not None:
             self.current_focus_state = focus
+            self._focus_expires_at_ms = None
         if url is not None:
             # Forward directly to the live daemon webhook without pre-writing into the shared
             # working_episodes table (avoids self-matching/amplification when the daemon processes it).
@@ -517,7 +534,7 @@ class CoolBreezeMCPServer:
             "event_id": raw.event_id,
             "episode_id": episode.episode_id,
             "privacy_sensitive": raw.metadata["privacy_sensitive"],
-            "current_focus_state": self.current_focus_state.value,
+            "current_focus_state": self._resolve_focus_state().value,
             "focus_state_scope": "mcp_session_local",
             "forwarded": url is not None,
         }

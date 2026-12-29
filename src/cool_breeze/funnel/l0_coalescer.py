@@ -72,6 +72,42 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _PUNCT_RE = re.compile(r"""[.,!?;:'"()\[\]{}~`\-_/\\|，。！？；：、（）【】《》“”‘’…·]""")
 
 
+_STRIP_META_KEYS = frozenset(
+    {
+        "raw_audio",
+        "audio_bytes",
+        "pcm_bytes",
+        "raw_frame",
+        "image_bytes",
+        "frame_bytes",
+        "screenshot_bytes",
+        "raw_window_title",
+        "window_title",
+        "urgent_reason",
+        "fast_track_reason",
+        "trigger_event_id",
+        "trigger_timestamp_ms",
+        "trigger_text",
+        "trigger_sender",
+        "trigger_metadata",
+        "event_entries",
+        "senders",
+        "_caller_event_id",
+    }
+)
+
+
+def _sanitize_event_metadata(meta: dict[str, Any], source: EventSource) -> dict[str, Any]:
+    """Remove raw payloads and caller-supplied internal fields at every episode boundary."""
+    clean = {k: v for k, v in meta.items() if str(k).strip().lower() not in _STRIP_META_KEYS}
+    if meta.get("privacy_sensitive") or (
+        source in (EventSource.AUDIO_VOICE, EventSource.CAMERA_VISION)
+        and meta.get("privacy_sensitive") is not False
+    ):
+        clean["privacy_sensitive"] = True
+    return clean
+
+
 class L0Config(BaseModel):
     """Configuration for the L0 deterministic filter, deduplicator, and coalescer."""
 
@@ -372,57 +408,31 @@ class L0Coalescer:
         merged_metadata: dict[str, Any] = {}
         senders: list[str] = []
         seen_senders: set[str] = set()
-        _strip_keys = frozenset(
-            {
-                "raw_audio",
-                "audio_bytes",
-                "pcm_bytes",
-                "raw_frame",
-                "image_bytes",
-                "frame_bytes",
-                "screenshot_bytes",
-                "raw_window_title",
-                "window_title",
-                "urgent_reason",
-                "fast_track_reason",
-                "trigger_text",
-                "trigger_sender",
-                "trigger_metadata",
-                "event_entries",
-                "senders",
-                "_caller_event_id",
-            }
-        )
+        entries: list[dict[str, Any]] = []
+        any_private = False
         for ev in events:
-            if ev.metadata:
-                for k, v in ev.metadata.items():
-                    if str(k).strip().lower() not in _strip_keys:
-                        merged_metadata[k] = v
+            clean = _sanitize_event_metadata(ev.metadata, ev.source)
+            merged_metadata.update(clean)
+            any_private |= clean.get("privacy_sensitive") is True
+            if len(events) > 1:
+                entries.append(
+                    {
+                        "event_id": ev.event_id,
+                        "text": ev.content,
+                        "sender": ev.sender,
+                        "timestamp_ms": ev.timestamp_ms,
+                        "metadata": clean,
+                    }
+                )
             if ev.sender not in seen_senders:
                 seen_senders.add(ev.sender)
                 senders.append(ev.sender)
 
         merged_metadata["senders"] = senders
-        if any(
-            bool(ev.metadata.get("privacy_sensitive", False))
-            or (
-                ev.source in (EventSource.AUDIO_VOICE, EventSource.CAMERA_VISION)
-                and ev.metadata.get("privacy_sensitive") is not False
-            )
-            for ev in events
-        ):
+        if any_private:
             merged_metadata["privacy_sensitive"] = True
-        if len(events) > 1:
-            merged_metadata["event_entries"] = [
-                {
-                    "event_id": ev.event_id,
-                    "text": ev.content,
-                    "sender": ev.sender,
-                    "timestamp_ms": ev.timestamp_ms,
-                    "metadata": dict(ev.metadata),
-                }
-                for ev in events
-            ]
+        if entries:
+            merged_metadata["event_entries"] = entries
         if fast_track_reason is not None:
             merged_metadata["fast_track_reason"] = fast_track_reason
         if extra_metadata:
@@ -478,7 +488,7 @@ class L0Coalescer:
             meta["trigger_text"] = event.content
             meta["trigger_sender"] = event.sender
             meta["trigger_timestamp_ms"] = event.timestamp_ms
-            meta["trigger_metadata"] = dict(event.metadata)
+            meta["trigger_metadata"] = _sanitize_event_metadata(event.metadata, event.source)
         return meta
 
     def ingest(self, event: RawEvent) -> list[EventEpisode]:
@@ -669,8 +679,12 @@ class L0Coalescer:
         backpressure: BackpressurePolicy | None = None,
         maxsize: int | None = None,
         ready_event: asyncio.Event | None = None,
+        offload_fn: Callable[..., Awaitable[list[EventEpisode]]] | None = None,
+        max_drain_batch: int = 8,
     ) -> None:
         """Consume `RawEvent`s from `bus`, flushing due windows via the injected `Clock`."""
+        if max_drain_batch < 1:
+            raise ValueError("max_drain_batch must be positive")
 
         async def _sleep_until(deadline_ms: int) -> None:
             remaining_ms = deadline_ms - self._clock.now_ms()
@@ -701,18 +715,31 @@ class L0Coalescer:
                     if current is not None and current.cancelling() > 0:
                         raise
 
-        async def _emit_events(events: list[RawEvent]) -> None:
-            for ev in events:
-                for ep in self.ingest(ev):
-                    await on_episode(ep)
+        drained_this_pass = 0
+
+        async def _emit_event(event: RawEvent) -> None:
+            nonlocal drained_this_pass
+            # Focus callbacks schedule asyncio tasks and must run on the loop.
+            if offload_fn is None or event.source in (
+                EventSource.FOREGROUND_CHAT, EventSource.FOCUS_STATE
+            ):
+                episodes = self.ingest(event)
+            else:
+                episodes = await offload_fn(self.ingest, event)
+            for ep in episodes:
+                await on_episode(ep)
+            drained_this_pass += 1
 
         try:
             while True:
-                # Drain any already-queued events when no get_task is active.
+                # Bound each drain pass so sustained traffic on one channel never starves
+                # flush deadlines on quieter buckets or foreground preemption.
                 if get_task is None:
-                    while (immediate := sub.get_nowait()) is not None:
-                        for ep in self.ingest(immediate):
-                            await on_episode(ep)
+                    while (
+                        drained_this_pass < max_drain_batch
+                        and (immediate := sub.get_nowait()) is not None
+                    ):
+                        await _emit_event(immediate)
 
                 # Emit any buckets already due at current clock time.
                 next_due = self.next_flush_deadline_ms()
@@ -720,7 +747,16 @@ class L0Coalescer:
                     await _cancel_timer()
                     for ep in self.flush_due(self._clock.now_ms()):
                         await on_episode(ep)
+                    if drained_this_pass >= max_drain_batch:
+                        drained_this_pass = 0
+                        await asyncio.sleep(0)
                     continue
+
+                if drained_this_pass >= max_drain_batch:
+                    drained_this_pass = 0
+                    await asyncio.sleep(0)
+                    if get_task is None and sub.qsize > 0:
+                        continue
 
                 if get_task is None and sub.is_closed and sub.qsize == 0:
                     break
@@ -740,6 +776,7 @@ class L0Coalescer:
                     wait_set.add(timer_task)
 
                 done, _ = await asyncio.wait(wait_set, return_when=asyncio.FIRST_COMPLETED)
+                drained_this_pass = 0
 
                 timer_fired = timer_task is not None and timer_task in done
                 fired_due_ms = scheduled_due_ms
@@ -758,28 +795,33 @@ class L0Coalescer:
                         arrived.append(completed_get.result())
                     except StopAsyncIteration:
                         bus_eof = True
-                    else:
-                        while (queued := sub.get_nowait()) is not None:
-                            arrived.append(queued)
 
                 # When both timer and input complete simultaneously, process events stamped
                 # strictly before the fired deadline FIRST so they can extend/update buckets
                 # before the timer flush runs.
                 if timer_fired and arrived and fired_due_ms is not None:
+                    # Only snapshot a burst for the simultaneous timer/input tie-break.
+                    for _ in range(sub.qsize):
+                        queued = sub.get_nowait()
+                        if queued is None:
+                            break
+                        arrived.append(queued)
+                        if len(arrived) % max_drain_batch == 0:
+                            await asyncio.sleep(0)
                     before_deadline = [ev for ev in arrived if ev.timestamp_ms < fired_due_ms]
                     at_or_after = [ev for ev in arrived if ev.timestamp_ms >= fired_due_ms]
-                    if before_deadline:
-                        await _emit_events(before_deadline)
+                    for ev in before_deadline:
+                        await _emit_event(ev)
                     for ep in self.flush_due(self._clock.now_ms()):
                         await on_episode(ep)
-                    if at_or_after:
-                        await _emit_events(at_or_after)
+                    for ev in at_or_after:
+                        await _emit_event(ev)
                 else:
                     if timer_fired:
                         for ep in self.flush_due(self._clock.now_ms()):
                             await on_episode(ep)
-                    if arrived:
-                        await _emit_events(arrived)
+                    for ev in arrived:
+                        await _emit_event(ev)
 
                 if bus_eof:
                     break

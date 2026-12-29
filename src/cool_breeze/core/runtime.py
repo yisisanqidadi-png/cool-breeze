@@ -6,10 +6,12 @@ import asyncio
 import contextlib
 import inspect
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
 import yaml
@@ -53,6 +55,7 @@ FOREGROUND_SYSTEM_PROMPT = (
 )
 
 ReplayMode = Literal["naive", "no_preemption", "cool_breeze", "full_cascade"]
+T = TypeVar("T")
 
 
 class RuntimeLifecycleState(StrEnum):
@@ -259,7 +262,8 @@ def build_llm_request_for_episode(
         max_tokens = max(256, bg_output_tokens)
         sim_tokens = bg_output_tokens
 
-    is_private = bool(episode.metadata.get("privacy_sensitive", False))
+    privacy = episode.metadata.get("privacy_sensitive")
+    is_private = bool(privacy) or (is_fg and privacy is not False)
     return LLMRequest(
         request_id=f"req-{episode.episode_id}",
         priority=priority,
@@ -297,8 +301,11 @@ class CoolBreezeRuntime:
         working_memory_config: WorkingMemoryConfig | None = None,
         preference_config: PreferenceConfig | None = None,
         memory_db_path: str | Path | None = None,
+        memory_wal_mode: bool = True,
         enable_sprint1: bool = False,
         bus_maxsize: int = 1024,
+        max_history: int | None = 2000,
+        offload_blocking: bool | None = None,
         on_result: Callable[[EventEpisode, LLMResult], Awaitable[None] | None] | None = None,
         on_decision: Callable[[L2Outcome], Awaitable[None] | None] | None = None,
         on_deferred_flush: Callable[[list[DeferredAlert]], Awaitable[None] | None] | None = None,
@@ -308,6 +315,13 @@ class CoolBreezeRuntime:
     ) -> None:
         self.clock = clock
         self.provider = provider
+        if max_history is not None and max_history < 0:
+            raise ValueError("max_history must be non-negative or None")
+        self._max_history = max_history
+        self._offload_blocking = (
+            not isinstance(clock, ManualClock) if offload_blocking is None else offload_blocking
+        )
+        self._funnel_executor: ThreadPoolExecutor | None = None
         self.bus = EventBus(default_maxsize=bus_maxsize)
         self.focus_state: FocusState = FocusState.IDLE
         self.pool = PreemptivePool(
@@ -333,7 +347,10 @@ class CoolBreezeRuntime:
         self.l2_decider: L2Decider | None = None
 
         if self._sprint1_enabled:
-            self.memory_store = MemoryStore(memory_db_path or ":memory:")
+            self.memory_store = MemoryStore(
+                memory_db_path or ":memory:",
+                wal_mode=memory_wal_mode,
+            )
             self.working_memory = WorkingMemory(
                 self.memory_store,
                 config=working_memory_config,
@@ -359,6 +376,7 @@ class CoolBreezeRuntime:
                 working_memory=self.working_memory,
                 preference_engine=self.preference_engine,
                 focus_state_getter=lambda: self.focus_state,
+                offload_db=self._offload_blocking,
             )
 
         effective_l0_config = l0_config
@@ -401,17 +419,53 @@ class CoolBreezeRuntime:
         self._deferred_retry_after_ms: int | None = None
         self._deferred_retry_attempts = 0
         self._inflight: set[asyncio.Task[object]] = set()
+        self._delivery_tasks: set[asyncio.Task[object]] = set()
         self.results: list[tuple[EventEpisode, LLMResult]] = []
         self.decisions: list[L2Outcome] = []
         self.l1_evaluations: list[L1Evaluation] = []
         self.flushed_digests: list[DeferredAlert] = []
         self.errors: list[BaseException] = []
+        self.total_decisions: int = 0
+        self.total_errors: int = 0
 
     @property
     def state(self) -> RuntimeLifecycleState:
         return self._state
 
-    def _schedule_deferred_backoff(self) -> None:
+    def _append_bounded(self, buf: list[T], item: T) -> None:
+        self._extend_bounded(buf, (item,))
+
+    def _extend_bounded(self, buf: list[T], items: Iterable[T]) -> None:
+        batch = list(items)
+        if not batch:
+            return
+        if buf is self.decisions:
+            self.total_decisions += len(batch)
+        elif buf is self.errors:
+            self.total_errors += len(batch)
+        buf.extend(batch)
+        if self._max_history is not None and len(buf) > self._max_history:
+            del buf[: len(buf) - self._max_history]
+
+    async def _run_funnel(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        if self._funnel_executor is None:
+            self._funnel_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cb-funnel")
+        return await asyncio.get_running_loop().run_in_executor(
+            self._funnel_executor, partial(fn, *args, **kwargs)
+        )
+
+    async def _run_db(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        if self._offload_blocking and self.memory_store is not None:
+            return await self.memory_store.run(fn, *args, **kwargs)
+        return fn(*args, **kwargs)
+
+    def _track_task(self, task: asyncio.Task[object], *, delivery: bool = False) -> None:
+        self._inflight.add(task)
+        if delivery:
+            self._delivery_tasks.add(task)
+        task.add_done_callback(self._on_task_done)
+
+    def _schedule_deferred_backoff(self, *, wake: bool = True) -> None:
         self._deferred_retry_attempts += 1
         base_ms = 500
         if self.preference_engine is not None:
@@ -420,88 +474,117 @@ class CoolBreezeRuntime:
                 base_ms = min(500, max(50, max_defer // 2))
         backoff_ms = min(30_000, base_ms * (2 ** min(self._deferred_retry_attempts - 1, 6)))
         self._deferred_retry_after_ms = self.clock.now_ms() + backoff_ms
-        self._deferred_wakeup.set()
+        if wake:
+            self._deferred_wakeup.set()
 
     def _reset_deferred_backoff(self) -> None:
         self._deferred_retry_after_ms = None
         self._deferred_retry_attempts = 0
 
-    def _record_delivered_digest_cooldowns(self, flushed: list[DeferredAlert]) -> None:
-        if self.working_memory is None:
+    def _finish_deferred_delivery(self, flushed: list[DeferredAlert]) -> None:
+        self._reset_deferred_backoff()
+        self._extend_bounded(self.flushed_digests, flushed)
+        memory = self.working_memory
+        if memory is None:
             return
         now = self.clock.now_ms()
-        for alert in flushed:
-            try:
-                self.working_memory.record_alert_sent(
-                    alert.topic_key,
-                    episode_id=alert.episode_id,
-                    urgency=alert.decision.urgency,
-                    now_ms=now,
-                )
-            except Exception as exc:
-                self.errors.append(exc)
+
+        def record_cooldowns() -> list[Exception]:
+            errors = []
+            for alert in flushed:
+                try:
+                    memory.record_alert_sent(
+                        alert.topic_key,
+                        episode_id=alert.episode_id,
+                        urgency=alert.decision.urgency,
+                        now_ms=now,
+                    )
+                except Exception as exc:
+                    errors.append(exc)
+            return errors
+
+        if self._offload_blocking and self.memory_store is not None:
+            # Submit onto the FIFO single-thread SQLite executor immediately so cooldown
+            # persistence executes ahead of any subsequent L2 check_cooldown submission.
+            fut = self.memory_store.submit(record_cooldowns)
+
+            async def collect_errors() -> None:
+                self._extend_bounded(self.errors, await fut)
+
+            self._track_task(
+                asyncio.create_task(collect_errors(), name="cb-digest-cooldowns"),
+                delivery=True,
+            )
+        else:
+            self._extend_bounded(self.errors, record_cooldowns())
 
     def _rollback_deferred(self, flushed: list[DeferredAlert]) -> None:
-        if self.preference_engine is None:
-            return
+        engine = self.preference_engine
         ids = [alert.defer_id for alert in flushed if alert.defer_id is not None]
-        if not ids:
+        if engine is None or not ids:
             return
-        try:
-            restored = self.preference_engine.unflush_deferred(ids)
-        except Exception as exc:
-            self.errors.append(exc)
-            return
-        if restored and self.l2_decider is not None:
-            self.l2_decider.record_deferred_rollback(restored)
+
+        engine.queue_failed_claims(ids)
+        if self.l2_decider is not None:
+            self.l2_decider.record_deferred_rollback(len(ids))
+        self._schedule_deferred_backoff()
+        if self._offload_blocking:
+            rollback = self._run_db(engine.restore_failed_claims)
+            self._track_task(asyncio.create_task(rollback, name="cb-digest-rollback"), delivery=True)
+        else:
+            try:
+                engine.restore_failed_claims()
+            except Exception as exc:
+                self._append_bounded(self.errors, exc)
 
     def _deliver_deferred_flush(self, flushed: list[DeferredAlert]) -> bool:
-        """Deliver flushed deferred alerts, rolling back DB claims if callback fails."""
+        """Deliver callbacks on the loop, rolling back DB claims on failure."""
         if not flushed:
             return True
-        if self._on_deferred_flush is None:
-            self._reset_deferred_backoff()
-            self._record_delivered_digest_cooldowns(flushed)
-            self.flushed_digests.extend(flushed)
-            return True
         try:
-            maybe = self._on_deferred_flush(flushed)
-        except Exception as exc:
+            maybe = self._on_deferred_flush(flushed) if self._on_deferred_flush is not None else None
+        except BaseException as exc:
             self._rollback_deferred(flushed)
-            self._schedule_deferred_backoff()
-            self.errors.append(exc)
+            if not isinstance(exc, Exception):
+                raise
+            self._append_bounded(self.errors, exc)
             return False
-        except BaseException:
-            self._rollback_deferred(flushed)
-            raise
 
         if inspect.isawaitable(maybe):
 
             async def _deliver() -> None:
                 try:
                     await maybe
-                except Exception:
-                    self._rollback_deferred(flushed)
-                    self._schedule_deferred_backoff()
-                    raise
                 except BaseException:
                     self._rollback_deferred(flushed)
                     raise
-                self._reset_deferred_backoff()
-                self._record_delivered_digest_cooldowns(flushed)
-                self.flushed_digests.extend(flushed)
+                self._finish_deferred_delivery(flushed)
 
-            task: asyncio.Task[object] = asyncio.create_task(
-                _deliver(), name="cb-deferred-flush"
-            )
-            self._inflight.add(task)
-            task.add_done_callback(self._on_task_done)
-            return True
-
-        self._reset_deferred_backoff()
-        self._record_delivered_digest_cooldowns(flushed)
-        self.flushed_digests.extend(flushed)
+            self._track_task(asyncio.create_task(_deliver(), name="cb-deferred-flush"), delivery=True)
+        else:
+            self._finish_deferred_delivery(flushed)
         return True
+
+    async def flush_aged_deferred_now(self) -> bool:
+        """Flush any deferred alerts that have already reached their max-age deadline."""
+        if self.l2_decider is None:
+            return False
+        now = self.clock.now_ms()
+        if self._offload_blocking:
+            claim = asyncio.create_task(self._flush_aged(now), name="cb-aged-claim-now")
+            try:
+                return await asyncio.shield(claim)
+            except asyncio.CancelledError:
+                self._track_task(claim, delivery=True)
+                raise
+        return await self._flush_aged(now)
+
+    async def _flush_aged(self, now: int) -> bool:
+        assert self.l2_decider is not None
+        flushed = await self._run_db(self.l2_decider.flush_aged_deferred, now_ms=now)
+        if flushed:
+            self._deliver_deferred_flush(flushed)
+        return bool(flushed)
 
     async def _deferred_flush_loop(self) -> None:
         """Background timer waking at `next_deferred_deadline_ms()` to flush aged alerts."""
@@ -509,39 +592,72 @@ class CoolBreezeRuntime:
             self._deferred_wakeup.clear()
             if self.preference_engine is None or self.l2_decider is None:
                 return
+            deadline_failed = False
             try:
-                deadline = self.preference_engine.next_deferred_deadline_ms()
+                deadline = await self._run_db(self.preference_engine.next_deferred_deadline_ms)
             except Exception as exc:
-                self.errors.append(exc)
-                self._schedule_deferred_backoff()
+                self._append_bounded(self.errors, exc)
+                self._schedule_deferred_backoff(wake=False)
                 deadline = None
+                deadline_failed = True
 
             if deadline is None:
-                if self._deferred_retry_after_ms is None:
+                if not deadline_failed:
+                    if self._deferred_wakeup.is_set():
+                        # A rollback or enqueue superseded this read while SQLite was busy.
+                        continue
+                    self._reset_deferred_backoff()
                     await self._deferred_wakeup.wait()
                     continue
+                assert self._deferred_retry_after_ms is not None
                 effective_deadline = self._deferred_retry_after_ms
-            elif self._deferred_retry_after_ms is not None:
-                effective_deadline = max(deadline, self._deferred_retry_after_ms)
             else:
-                effective_deadline = deadline
+                effective_deadline = max(deadline, self._deferred_retry_after_ms or 0)
 
             now = self.clock.now_ms()
             if deadline is not None and effective_deadline <= now:
                 try:
-                    flushed = self.l2_decider.flush_aged_deferred(now_ms=now)
+                    if self._offload_blocking:
+                        # A worker can commit a claim after timer cancellation. Finish delivery
+                        # before shutdown so that such a claim is never lost.
+                        claim = asyncio.create_task(self._flush_aged(now), name="cb-aged-claim")
+                        try:
+                            delivered = await asyncio.shield(claim)
+                        except asyncio.CancelledError:
+                            self._track_task(claim, delivery=True)
+                            raise
+                    else:
+                        delivered = await self._flush_aged(now)
                 except Exception as exc:
-                    self.errors.append(exc)
-                    self._schedule_deferred_backoff()
-                    continue
-                if flushed:
-                    self._deliver_deferred_flush(flushed)
-                    await asyncio.sleep(0)
-                elif self._deferred_retry_after_ms is not None and self._deferred_retry_after_ms <= now:
-                    self._reset_deferred_backoff()
+                    self._append_bounded(self.errors, exc)
+                    self._schedule_deferred_backoff(wake=False)
+                    assert self._deferred_retry_after_ms is not None
+                    effective_deadline = self._deferred_retry_after_ms
+                    now = self.clock.now_ms()
                 else:
-                    await self._deferred_wakeup.wait()
-                continue
+                    if delivered:
+                        await asyncio.sleep(0)
+                    else:
+                        # Recompute next deadline after an empty competing claim so a newer
+                        # pending alert is never stranded waiting for another enqueue.
+                        try:
+                            recheck = await self._run_db(
+                                self.preference_engine.next_deferred_deadline_ms
+                            )
+                        except Exception as exc:
+                            self._append_bounded(self.errors, exc)
+                            self._schedule_deferred_backoff(wake=False)
+                        else:
+                            if recheck is None:
+                                if not self._deferred_wakeup.is_set():
+                                    self._reset_deferred_backoff()
+                                    await self._deferred_wakeup.wait()
+                            elif recheck > self.clock.now_ms():
+                                self._reset_deferred_backoff()
+                            elif not self._deferred_wakeup.is_set():
+                                self._reset_deferred_backoff()
+                                await self._deferred_wakeup.wait()
+                    continue
 
             delay_ms = max(1, effective_deadline - now)
             delay_sec = delay_ms / 1000.0
@@ -568,15 +684,27 @@ class CoolBreezeRuntime:
             try:
                 self._on_focus_change(state, event)
             except Exception as exc:
-                self.errors.append(exc)
+                self._append_bounded(self.errors, exc)
         if self.l2_decider is not None and state == FocusState.IDLE:
             self._reset_deferred_backoff()
+            flush = self.l2_decider.flush_deferred_on_focus_change
+            now = self.clock.now_ms()
+            if self._offload_blocking:
+
+                async def flush_idle() -> None:
+                    try:
+                        alerts = await self._run_db(flush, state, now_ms=now)
+                    except Exception:
+                        self._schedule_deferred_backoff()
+                        raise
+                    self._deliver_deferred_flush(alerts)
+
+                self._track_task(asyncio.create_task(flush_idle(), name="cb-idle-flush"), delivery=True)
+                return
             try:
-                flushed = self.l2_decider.flush_deferred_on_focus_change(
-                    state, now_ms=self.clock.now_ms()
-                )
+                flushed = flush(state, now_ms=now)
             except Exception as exc:
-                self.errors.append(exc)
+                self._append_bounded(self.errors, exc)
                 self._schedule_deferred_backoff()
                 return
             if flushed:
@@ -584,10 +712,11 @@ class CoolBreezeRuntime:
 
     def _on_task_done(self, done_task: asyncio.Task[object]) -> None:
         self._inflight.discard(done_task)
+        self._delivery_tasks.discard(done_task)
         if not done_task.cancelled():
             exc = done_task.exception()
             if exc is not None:
-                self.errors.append(exc)
+                self._append_bounded(self.errors, exc)
 
     def apply_feedback(
         self,
@@ -623,10 +752,23 @@ class CoolBreezeRuntime:
                     self._dispatch_episode,
                     ready_event=ready,
                     backpressure="block",
+                    offload_fn=self._run_funnel if self._offload_blocking else None,
                 ),
                 name="cool-breeze-l0-runner",
             )
-            await ready.wait()
+            # A runner that exits before subscribing must also unblock startup.
+            self._funnel_task.add_done_callback(lambda _: ready.set())
+            try:
+                await ready.wait()
+                if self._funnel_task.done():
+                    self._funnel_task.result()
+                    raise RuntimeError("L0 runner exited during startup")
+            except BaseException:
+                self._funnel_task.cancel()
+                await asyncio.gather(self._funnel_task, return_exceptions=True)
+                self._funnel_task = None
+                await self.pool.stop()
+                raise
             if self.preference_engine is not None and self.l2_decider is not None:
                 self._deferred_timer_task = asyncio.create_task(
                     self._deferred_flush_loop(),
@@ -678,7 +820,12 @@ class CoolBreezeRuntime:
         )
         self._inflight.add(task)
         task.add_done_callback(self._inflight.discard)
-        return await task
+        try:
+            return await task
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
 
     async def _dispatch_episode(self, episode: EventEpisode) -> None:
         is_fg = (
@@ -688,18 +835,23 @@ class CoolBreezeRuntime:
 
         if self._sprint1_enabled and self.l1_scorer is not None and self.l2_decider is not None:
             try:
-                l1_eval = self.l1_scorer.score(episode, now_ms=self.clock.now_ms())
+                if self._offload_blocking:
+                    l1_eval = await self._run_funnel(
+                        self.l1_scorer.score, episode, now_ms=self.clock.now_ms()
+                    )
+                else:
+                    l1_eval = self.l1_scorer.score(episode, now_ms=self.clock.now_ms())
             except Exception as exc:
-                self.errors.append(exc)
+                self._append_bounded(self.errors, exc)
                 return
-            self.l1_evaluations.append(l1_eval)
+            self._append_bounded(self.l1_evaluations, l1_eval)
             if self._on_l1_eval is not None:
                 try:
                     maybe_l1 = self._on_l1_eval(l1_eval)
                     if inspect.isawaitable(maybe_l1):
                         await maybe_l1
                 except Exception as exc:
-                    self.errors.append(exc)
+                    self._append_bounded(self.errors, exc)
             if not l1_eval.should_escalate:
                 return
             scored_ep = l1_eval.episode
@@ -714,8 +866,8 @@ class CoolBreezeRuntime:
                         related_hits=l1_eval.related_hits,
                         topic_fingerprint=l1_eval.topic_key,
                     )
-                    self.decisions.append(outcome)
-                    self.results.append((outcome.episode, outcome.llm_result))
+                    self._append_bounded(self.decisions, outcome)
+                    self._append_bounded(self.results, (outcome.episode, outcome.llm_result))
                     if outcome.deferred is not None:
                         self._reset_deferred_backoff()
                         self._deferred_wakeup.set()
@@ -731,8 +883,7 @@ class CoolBreezeRuntime:
                 task: asyncio.Task[object] = asyncio.create_task(
                     _run_l2(), name=f"cb-l2-{scored_ep.episode_id}"
                 )
-                self._inflight.add(task)
-                task.add_done_callback(self._on_task_done)
+                self._track_task(task)
                 return
 
             episode = scored_ep
@@ -741,7 +892,7 @@ class CoolBreezeRuntime:
 
         async def _run_one() -> None:
             result = await self.pool.submit(req)
-            self.results.append((episode, result))
+            self._append_bounded(self.results, (episode, result))
             if self._on_result is not None:
                 maybe = self._on_result(episode, result)
                 if inspect.isawaitable(maybe):
@@ -750,8 +901,17 @@ class CoolBreezeRuntime:
         task_v1: asyncio.Task[object] = asyncio.create_task(
             _run_one(), name=f"cb-ep-{episode.episode_id}"
         )
-        self._inflight.add(task_v1)
-        task_v1.add_done_callback(self._on_task_done)
+        self._track_task(task_v1)
+
+    async def _close_resources(self) -> None:
+        if self._funnel_executor is not None:
+            await asyncio.to_thread(self._funnel_executor.shutdown, wait=True)
+            self._funnel_executor = None
+        if self.memory_store is not None:
+            if self._offload_blocking:
+                await asyncio.to_thread(self.memory_store.close)
+            else:
+                self.memory_store.close()
 
     async def drain_and_stop(self) -> None:
         """Close EventBus, wait for L0 flush and all in-flight jobs, and always stop pool & DB."""
@@ -759,8 +919,7 @@ class CoolBreezeRuntime:
             if self._state == RuntimeLifecycleState.STOPPED:
                 return
             if self._state == RuntimeLifecycleState.IDLE:
-                if self.memory_store is not None:
-                    self.memory_store.close()
+                await self._close_resources()
                 self._state = RuntimeLifecycleState.STOPPED
                 return
             if self._drain_task is None:
@@ -793,7 +952,9 @@ class CoolBreezeRuntime:
                 funnel_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await funnel_task
-            for task in list(self._inflight):
+            # SQLite claims may have committed even if the funnel failed. Let their
+            # delivery or rollback finish before closing the database.
+            for task in self._inflight - self._delivery_tasks:
                 if not task.done():
                     task.cancel()
             if self._inflight:
@@ -814,10 +975,15 @@ class CoolBreezeRuntime:
                     await asyncio.shield(stop_task)
                 except asyncio.CancelledError as exc:
                     pending_cancel = exc
-            if self.memory_store is not None:
-                self.memory_store.close()
-            self._state = RuntimeLifecycleState.STOPPED
-            self._drain_task = None
+                except Exception:
+                    # Retrieve and propagate the stop failure after leaving the shield.
+                    break
+            try:
+                stop_task.result()
+            finally:
+                await self._close_resources()
+                self._state = RuntimeLifecycleState.STOPPED
+                self._drain_task = None
             if pending_cancel is not None:
                 raise pending_cancel
 
