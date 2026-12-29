@@ -8,15 +8,16 @@
 
 - **项目名称**：`Cool Breeze`（清风）
 - **一句话定位（Tagline）**：  
-  面向消费级 AI PC 低并发本地大模型（1–2 路并发）的事件驱动 Personal Agent 框架——以「三层多模态信号漏斗 + 流式协作抢占 + Chat 自然语言动态规则 + SQLite 跨源记忆」，在高频噪声风暴下实现 **>82% Token 节省**、毫秒级前台响应与隐私 0 泄漏。
+  面向消费级 AI PC 低并发本地大模型（1–2 路并发）的事件驱动 Personal Agent 框架——以「三层多模态信号漏斗 + 异构 NPU/iGPU 零争抢 + 流式协作抢占 + Chat 自然语言动态规则 + 标准 MCP 桥接」，在高频噪声风暴下实现 **≥81.8% Token 节省**、毫秒级前台响应与隐私 0 泄漏。
 - **目标赛道**：ModelScope AIHT2027 Track 5.1（低并发模型下的事件驱动 Personal Agent 框架与高频信号处理）
 - **开源协议**：Apache-2.0（见根目录 [LICENSE](../LICENSE)）
-- **当前版本**：`v0.4.0`（250+ 项自动化回归测试全绿，Ruff 零告警）
+- **当前版本**：`v0.5.2`（353 项自动化回归测试全绿，Ruff 零告警）
 - **开源与演示链接**：
   - GitHub 代码仓库：`https://github.com/yisisanqidadi-png/cool-breeze`
-  - 魔搭创空间（ModelScope Studio）：`https://modelscope.cn/studios/star1794/Coolbrezze`
-  - 魔搭数据集（`BreezeBench-v2`）：可按 [docs/MODELSCOPE_RELEASE_KIT.md](MODELSCOPE_RELEASE_KIT.md) 上传 `datasets/breezebench_v2/` 后补充链接
+  - 魔搭创空间（ModelScope Studio · Docker 原生实时看板，支持零费用仿真 + 可选魔搭免费 `API-Inference` 真 Qwen）：`https://modelscope.cn/studios/star1794/Coolbrezze`
+  - 魔搭数据集（`BreezeBench-v2`）：已备好干净上传包 `datasets/breezebench_v2/`（含标准 Dataset Card），创建后补充 `https://modelscope.cn/datasets/star1794/BreezeBench-v2`
   - 1 页开题方案书：[docs/PROPOSAL_AIHT2027_5_1.md](PROPOSAL_AIHT2027_5_1.md)
+  - 异构真机实证报告：[docs/REAL_HARDWARE_V05_REPORT.md](REAL_HARDWARE_V05_REPORT.md)
   - 3 分钟演示视频脚本：[docs/DEMO_VIDEO_SCRIPT.md](DEMO_VIDEO_SCRIPT.md)
 - **实测参考硬件**：Intel Core Ultra 5 225H（14C/14T）+ 32GB LPDDR5-8000 + Intel Arc 130T 16GB iGPU（Vulkan `Qwen3-4B-Instruct-2507-Q4_K_M`）+ Intel AI Boost NPU
 
@@ -34,8 +35,8 @@
 1. **三层渐进式信号漏斗（L0→L1→L2）**：L0 在 CPU 零 Token 完成硬规则快通、去噪去重与专注态自适应长滑窗聚合；L1 提供零依赖 `<1ms` 词法与 **`2B-Lite` 可选 `[neural]` 三层降级后端**（OpenVINO Intel AI Boost NPU → ONNX CPU INT8 → 词法，严格零 iGPU 争抢），将极少高信噪比摘要送入稀缺的 iGPU L2。
 2. **单槽位流式协作抢占内核（`PreemptivePool`）**：`P0 > P1 > P2 > P3` 四级车道，新到高优请求即时断流释放槽位，被抢占任务无损续跑并具备防饥饿提权与 Token 滑动预算背压。
 3. **Chat 自然语言动态定制与实况接地**：P0 对话严格接地实时状态，双轨解析自然语言静音/关注/VIP 规则写入 SQLite `dynamic_rules` 即刻生效于 L0/L1，支持一键撤销与 `urgency=5` 安全护栏。
-4. **四模态双模式只读感知与隐私边界**：覆盖办公文本/专注态、宿主机 1Hz 遥测、语音 VAD/可选 CPU ASR 及摄像头帧差/智能眼镜回放；绝不 Hook QQ/微信、绝不落盘原始音视频帧，并在可选混合云基线 `B4` 实现 **`0` 隐私泄漏**。
-5. **诚实评测基准与双平台交付**：开源 `BreezeBench-v1 / v2`（含 `S6` 四模态+Chat 规则、`S7` 诚实 Failure Case Analysis 与两天 825 条本机真机轨迹回放）、统一 `cool-breeze` 6 合 1 CLI、Linger 零侵入桥接指南及双模式实时抢占甘特看板。
+4. **四模态双模式只读感知、异步非阻塞内核与隐私边界**：覆盖办公文本/专注态、宿主机 1Hz 遥测、语音 VAD/可选 CPU ASR 及摄像头帧差/智能眼镜回放；SQLite/NPU/录制全部异步卸载至单线程 Worker 不阻塞抢占循环；绝不 Hook QQ/微信、绝不落盘原始音视频帧，并在可选混合云基线 `B4` 实现 **`0` 隐私泄漏**。
+5. **诚实评测基准、标准 MCP 桥接与双平台交付**：开源 `BreezeBench-v1 / v2`（含 `S6` 四模态+Chat 规则、`S7` 诚实 Failure Case Analysis 与真机异构 NPU+Arc 130T 实证、两天 825 条本机真机轨迹回放）、统一 `cool-breeze` 7 合 1 CLI、零依赖 **`cool-breeze mcp`** 标准桥接与已上线魔搭创空间的 Docker 原生实时看板（支持可选魔搭免费 `API-Inference` 真 Qwen 开关）。
 
 ---
 

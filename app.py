@@ -49,6 +49,26 @@ if env_base_url := os.environ.get("COOL_BREEZE_BASE_URL", "").strip():
 if env_model := os.environ.get("COOL_BREEZE_MODEL", "").strip():
     _cfg_kwargs["local_model"] = env_model
 
+# Optional ModelScope Studio free API-Inference switch (`demo_replay` only; default stays zero-cost Sim)
+if _mode == "demo_replay":
+    _ms_api_key = (
+        os.environ.get("MODELSCOPE_API_KEY")
+        or os.environ.get("MODELSCOPE_ACCESS_TOKEN")
+        or os.environ.get("COOL_BREEZE_API_INFERENCE_KEY")
+        or ""
+    ).strip()
+    if _ms_api_key:
+        _cfg_kwargs["api_inference_api_key"] = _ms_api_key
+    if env_api_base := os.environ.get("COOL_BREEZE_API_INFERENCE_BASE_URL", "").strip():
+        _cfg_kwargs["api_inference_base_url"] = env_api_base
+    if env_api_model := os.environ.get("COOL_BREEZE_API_INFERENCE_MODEL", "").strip():
+        _cfg_kwargs["api_inference_model"] = env_api_model
+    if env_api_cap := os.environ.get("COOL_BREEZE_API_INFERENCE_MAX_CALLS", "").strip():
+        try:
+            _cfg_kwargs["api_inference_max_calls_per_session"] = max(1, min(500, int(env_api_cap)))
+        except ValueError:
+            pass
+
 app = create_app(DashboardConfig(**_cfg_kwargs))  # type: ignore[arg-type]
 
 if _mode == "demo_replay":

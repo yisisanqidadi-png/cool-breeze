@@ -3,17 +3,17 @@
 **Calm Intelligence Under High-Frequency Noise**  
 *低并发本地模型下的事件驱动 Personal Agent 框架与高频信号处理（ModelScope AIHT2027 Track 5.1）*
 
-[![Version: v0.5.1](https://img.shields.io/badge/Version-v0.5.1-0EA5E9)](pyproject.toml)
+[![Version: v0.5.2](https://img.shields.io/badge/Version-v0.5.2-0EA5E9)](pyproject.toml)
 [![CI](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml/badge.svg)](https://github.com/yisisanqidadi-png/cool-breeze/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-green.svg)](LICENSE)
 [![Track: AIHT2027 5.1](https://img.shields.io/badge/ModelScope-AIHT2027%20Track%205.1-624AFF)](https://modelscope.cn/)
 [![Hardware: Core Ultra 5 225H](https://img.shields.io/badge/AI%20PC-Core%20Ultra%205%20225H%20%7C%20Arc%20130T%20%2B%20NPU-0071C5)](https://www.intel.com/)
-[![Tests: 351 passed](https://img.shields.io/badge/Tests-351%20passed-22C55E)](tests/)
+[![Tests: 353 passed](https://img.shields.io/badge/Tests-353%20passed-22C55E)](tests/)
 [![ModelScope Studio](https://img.shields.io/badge/ModelScope-Live%20Studio-624AFF)](https://modelscope.cn/studios/star1794/Coolbrezze)
 
 > **GitHub 仓库**: [https://github.com/yisisanqidadi-png/cool-breeze](https://github.com/yisisanqidadi-png/cool-breeze)  
-> **魔搭社区（ModelScope）在线创空间**: [https://modelscope.cn/studios/star1794/Coolbrezze](https://modelscope.cn/studios/star1794/Coolbrezze)（零 GPU 实时抢占甘特看板 · 支持 `S1`–`S7` + 四模态 + Chat 动态规则）  
+> **魔搭社区（ModelScope）在线创空间**: [https://modelscope.cn/studios/star1794/Coolbrezze](https://modelscope.cn/studios/star1794/Coolbrezze)（Docker 原生零 GPU 实时抢占甘特看板 · 默认零费用仿真 + 可选魔搭免费 `API-Inference` 真 Qwen 开关 · 支持 `S1`–`S7` + 四模态 + Chat 动态规则）  
 > **1 页开题 Proposal**: [docs/PROPOSAL_AIHT2027_5_1.md](docs/PROPOSAL_AIHT2027_5_1.md) · **3 分钟演示脚本**: [docs/DEMO_VIDEO_SCRIPT.md](docs/DEMO_VIDEO_SCRIPT.md) · **MCP & Linger 桥接**: [docs/INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)  
 > **实机与基准报告**: [BreezeBench-v1 (S1–S5)](docs/BREEZEBENCH_V1_REPORT.md) · [BreezeBench-v2 (S1–S7 + NPU 消融 + 两日真实轨迹)](docs/BREEZEBENCH_V2_REPORT.md) · [v0.5 NPU+Arc 130T 异构真机 S7 实证](docs/REAL_HARDWARE_V05_REPORT.md)  
 > **AIHT2027 报名材料速查包**: [docs/REGISTRATION_KIT.md](docs/REGISTRATION_KIT.md) · **v0.4 规范**: [docs/V04_SPEC.md](docs/V04_SPEC.md)
@@ -31,7 +31,7 @@
 2. **Windows 本地自用与外部 Agent 护盾模式（Windows Self-Use & External Bridge）**：  
    通过统一 `cool-breeze` CLI、可插拔四模态只读适配器、Chat 自然语言动态规则引擎、双模式 FastAPI/WebSocket 实时甘特看板与本地 Webhook 桥接，既可独立本地自用，也可零侵入前置服务于外部 Personal Agent（如 Simplex AI Linger）。
 
-### `v0.5.0` 核心能力矩阵（对齐 AIHT2027 Track 5.1 全部验收项 + 异构真机实证 + MCP 标准桥接）
+### `v0.5.2` 核心能力矩阵（对齐 AIHT2027 Track 5.1 全部验收项 + 异构真机实证 + MCP 桥接 + 创空间可选真 Qwen）
 
 - **低并发全漏斗与流式协作抢占内核**：`EventBus` → `L0Coalescer`（0-Token 去噪/去重/硬规则快通 + **专注态自适应长滑窗 `20s/38s`**）→ `L1Scorer`（`< 1ms` CPU/NPU 零显存争抢四分量语义初筛 + **`2B-Lite` 实机已验证 `[neural]` OpenVINO Intel AI Boost NPU `4.4–6.0ms` → ONNX CPU INT8 `1.9ms` → 词法三层降级后端**）→ `L2Decider`（紧凑跨源记忆注入、实体边界因果升级、防跨源记忆污染、专注态礼仪与冷却防刷屏）→ `PreemptivePool`（`P0 > P1 > P2 > P3` 实时流式取消抢占、防饥饿提权与 Token 预算背压）。
 - **Chat 自然语言动态规则定制与标准化 MCP 桥接（`cool-breeze mcp`）**：P0 对话实时接地当前专注态、活跃规则、近期工作记忆与延后队列；双轨解析自然语言指令持久化至 SQLite `dynamic_rules` 即刻生效于 L0/L1，支持一键撤销与 **`urgency=5` 安全护栏**；内置零额外依赖 **MCP JSON-RPC 2.0 `stdio` 服务端**（5 Tools + 2 Resources），让 Linger / Claude Desktop / Codex / Antigravity 零胶水直连。
@@ -232,12 +232,12 @@ cool-breeze/
 │   ├── eval/                        # BreezeBench-v1/v2 场景、指标、Failure Analysis 与真实回放
 │   ├── adapters/                    # 四模态只读适配器（专注态/工作区/遥测/语音/视觉/Webhook/脱敏录制）
 │   └── web/                         # FastAPI + WebSocket 双模式实时抢占甘特看板与规则面板
-└── tests/                           # 314 项全覆盖单元、抢占、记忆、规则、四模态、MCP、异构真机脚本与安全加固回归测试
+└── tests/                           # 353 项全覆盖单元、抢占、记忆、规则、四模态、MCP、异构真机脚本、创空间真模型开关与安全加固回归测试
 ```
 
 ---
 
-## 6. 研发路线图（Roadmap: v0.1 – v0.4）
+## 6. 研发路线图（Roadmap: v0.1 – v0.5.2）
 
 | 阶段 | 状态 | 核心里程碑 |
 | :--- | :---: | :--- |
@@ -249,6 +249,8 @@ cool-breeze/
 | **v0.4 Step 5（参赛发布包）** | **已完成** | 1 页 AIHT2027 开题 Proposal、魔搭创空间（S1–S7 + 四模态即点即播）& `BreezeBench-v2` 数据集 Card、3 分钟演示视频分镜脚本与双平台互链清单 |
 | **v0.4.1（全面审计加固）** | **已完成** | 修复全仓 6 项 P0 + 核心 P1/P2 隐患：创空间跨站 iframe 会话与无状态 `/api/health`、Gradio/FC 探活兼容、XSS/CSRF/隐私脱敏加固、规则作用域、调度池与 SQLite FTS5 边界 |
 | **v0.5.0（异构真机实证 & MCP 桥接）** | **已完成** | Core Ultra 5 225H 真机跑通 **Intel AI Boost NPU (`bge-small-zh-v1.5`, 4.4–6.0ms, S7 L1 漏报 `2→0`) + Arc 130T `Qwen3-4B` (S7 急事 F1 `0.44→0.89`, `P=1.00`, `FP 2→0`, 0% iGPU 争抢)**；新增零额外依赖 **`cool-breeze mcp`** 标准桥接（5 Tools + 2 Resources，314 项测试全绿） |
+| **v0.5.1（稳定性、异步卸载与安全加固）** | **已完成** | 消除延迟冲刷忙等自旋；将 SQLite / OpenVINO NPU / TraceRecorder 全部卸载至单线程异步 Worker；封堵 L0/L1/记忆隐私污点边界；修复自然语言规则解析与 `local_ai_pc_225h.yaml` 全量接入；魔搭创空间切换至 Docker 原生直出（351 项测试全绿） |
+| **v0.5.2（创空间免费 API-Inference 开关 & 赛前定稿）** | **已完成** | `demo_replay` 新增可选「✨ 魔搭真 Qwen」一键切换开关（默认零费用确定性仿真演示抢占；支持服务端 `MODELSCOPE_API_KEY` 限额共享或访客会话级 BYOK，支持 `p0_chat` / `all` 作用域、Qwen3 `enable_thinking=false`、`<think>` 剥离与 HTTP 429 自动降级）；校验打包 `BreezeBench-v2` 魔搭数据集上传包并定稿 AIHT2027 报名材料（353 项测试全绿） |
 
 ---
 

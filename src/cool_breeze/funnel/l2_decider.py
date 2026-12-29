@@ -157,13 +157,23 @@ def _iter_json_dicts(text: str) -> list[tuple[int, dict[str, Any]]]:
     return found
 
 
+_THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", re.IGNORECASE)
+
+
+def _strip_think_blocks(raw_text: str) -> str:
+    """Strip Qwen3/reasoning `<think>...</think>` blocks before JSON extraction."""
+    if "<think>" not in raw_text.lower():
+        return raw_text
+    return _THINK_BLOCK_RE.sub("", raw_text).strip()
+
+
 def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
     """Extract the best/last decision-bearing JSON object from raw model output.
 
     Scans both markdown code fences and the full text via `raw_decode`, ignoring
     unrelated metadata objects that contain none of `_DECISION_KEYS`.
     """
-    text = raw_text.strip()
+    text = _strip_think_blocks(raw_text).strip()
     if not text:
         return None
 

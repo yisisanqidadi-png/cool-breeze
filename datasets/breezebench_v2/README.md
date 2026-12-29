@@ -62,7 +62,7 @@ pretty_name: BreezeBench-v2
 - `metadata.ground_truth_action`：`interrupt` | `defer_digest` | `silent_log`（匹配队列统一口径，不受聚合打包影响）。
 - `metadata.privacy_sensitive`：标记敏感事件，用于校验混合云溢流基线 `B4` 严格满足 `0` 隐私泄漏。
 
-## 4. 参考基线表现（Cool Breeze `v0.5.0`, `concurrency=1`, Core Ultra 5 225H 校准）
+## 4. 参考基线表现（Cool Breeze `v0.5.2`, `concurrency=1`, Core Ultra 5 225H 校准与真机异构实证）
 
 | 套件 & 基线 | LLM 调用 (vs B0) | 总 Token (vs B0) | 急事 P / R / F1 | FIR | P0 P95 | GT 急事 P95 |
 | :--- | ---: | ---: | :---: | ---: | ---: | ---: |
@@ -71,6 +71,7 @@ pretty_name: BreezeBench-v2
 | `v2 (S1–S7)` · B0 Naive | `840` | `165,729` | `0.75 / 0.81 / 0.78` | `0.8%` | `590,495 ms` | `619,175 ms` |
 | `v2 (S1–S7)` · **B3 Cool Breeze (Lexical)** | **`114 (-86.4%)`** | **`26,538 (-84.0%)`** | **`0.92 / 0.88 / 0.90`** | **`0.3%`** | **`2,651 ms`** | **`4,216 ms`** |
 | `v2 (S1–S7)` · **B3 + Intel AI Boost NPU** | **`123 (-85.4%)`** | **`28,627 (-82.7%)`** | **`S7 L1 漏报 2→0`** | **`0.3%`** | **`2,651 ms`** | **`4,216 ms`** |
+| `S7` 真机异构四臂 · **NPU (`6.0ms`) + Arc 130T `Qwen3-4B`** | `7` (0 噪声穿透) | 真机流式 | **`1.00 / 0.80 / 0.89`** | **`0.0%`** | `TTFT 406 ms` | `0% iGPU 争抢` |
 
 ## 5. 一键复现
 

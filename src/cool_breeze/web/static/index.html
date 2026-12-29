@@ -77,7 +77,7 @@
     .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 
     /* Controls */
-    select, input[type="text"], button {
+    select, input[type="text"], input[type="password"], button {
       font: inherit; font-size: 13px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--surface-2); color: var(--text); padding: 6px 10px;
     }
@@ -194,11 +194,31 @@
           <label class="toggle-lbl" title="关闭即可现场复现 B2b 无 L1 基线">
             <input id="chk-l1" type="checkbox" checked /> L1 初筛 (B3 vs B2b)
           </label>
+          <button id="btn-api-toggle" onclick="onApiToggleClick()" style="font-size:12px;padding:4px 9px" title="默认零费用确定性仿真演示抢占；开启后可直连魔搭免费 API-Inference 对话真 Qwen">✨ 魔搭真 Qwen (关)</button>
         </div>
         <div class="row">
           <span id="replay-progress" style="font-family:var(--mono);font-size:12px;color:var(--muted)">待命</span>
           <button id="btn-start" class="primary" onclick="startReplay()">▶ 开始回放</button>
           <button id="btn-stop" class="danger" onclick="stopReplay()" disabled>⏹ 停止</button>
+        </div>
+      </div>
+
+      <!-- Optional ModelScope API-Inference Drawer (demo_replay only; default zero-cost Sim) -->
+      <div id="api-drawer" class="row between" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);">
+        <div class="row" style="gap:8px;flex:1;">
+          <span style="font-size:12px;font-weight:700;color:var(--primary)">✨ 魔搭 API-Inference 真模型</span>
+          <select id="api-model-select" style="font-size:12px;padding:4px 8px"></select>
+          <select id="api-scope-select" style="font-size:12px;padding:4px 8px" title="仅 P0 对话时回放继续零费用仿真，抢占稳且不触发限流">
+            <option value="p0_chat">仅 P0 对话（推荐 · 稳抢占）</option>
+            <option value="all">P0 + L2 全链路真模型</option>
+          </select>
+          <input id="api-key-input" type="password" placeholder="魔搭 Access Token（仅存当前会话内存）" style="min-width:220px;font-size:12px;padding:4px 8px" autocomplete="off" />
+          <span id="api-hint" style="font-size:11px;color:var(--muted)">仅发送当前演示上下文至魔搭 API-Inference</span>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button class="primary" style="font-size:12px;padding:4px 10px" onclick="applyApiProvider('modelscope_api')">启用真 Qwen</button>
+          <button style="font-size:12px;padding:4px 10px" onclick="applyApiProvider('sim')">切回零费用仿真</button>
+          <button style="font-size:12px;padding:4px 8px" onclick="document.getElementById('api-drawer').style.display='none'">收起</button>
         </div>
       </div>
     </header>
@@ -443,6 +463,47 @@
     async function stopReplay() {
       try { await apiPost("/api/replay/stop", {}); } catch (e) { console.error(e); }
     }
+    function onApiToggleClick() {
+      const api = state.metrics?.api_inference;
+      const drawer = document.getElementById("api-drawer");
+      if (!api || !api.supported) return;
+      // 1-click toggle when server MODELSCOPE_API_KEY is pre-configured; otherwise open drawer
+      if (api.active) {
+        drawer.style.display = drawer.style.display === "none" ? "flex" : "none";
+      } else if (api.server_configured) {
+        applyApiProvider("modelscope_api");
+      } else {
+        drawer.style.display = drawer.style.display === "none" ? "flex" : "none";
+      }
+    }
+    let apiControlsSynced = false;
+    async function applyApiProvider(backend) {
+      const modelSel = document.getElementById("api-model-select");
+      const scopeSel = document.getElementById("api-scope-select");
+      const keyInp = document.getElementById("api-key-input");
+      const payload = {
+        backend,
+        scope: scopeSel ? scopeSel.value : "p0_chat",
+        model: modelSel && modelSel.value ? modelSel.value : undefined,
+      };
+      if (backend === "modelscope_api" && keyInp && keyInp.value.trim()) {
+        payload.api_key = keyInp.value.trim();
+      }
+      try {
+        const res = await apiPost("/api/provider", payload);
+        if (keyInp) keyInp.value = "";
+        if (res && res.metrics) {
+          state.metrics = res.metrics;
+          apiControlsSynced = false;
+          renderMetrics();
+        }
+        if (backend === "sim") {
+          document.getElementById("api-drawer").style.display = "none";
+        }
+      } catch (e) {
+        alert("切换推理后端失败: " + e.message);
+      }
+    }
     async function setFocus(focus_state) {
       try { await apiPost("/api/focus", { focus_state, note: "看板手动切换" }); } catch (e) { console.error(e); }
     }
@@ -522,8 +583,54 @@
       if (!m) return;
       const modeBadge = document.getElementById("badge-mode");
       modeBadge.textContent = m.mode === "local_live" ? "LOCAL LIVE · 真机模式" : "DEMO REPLAY · 交互回放";
-      document.getElementById("badge-provider").textContent = m.provider_name;
+      const provBadge = document.getElementById("badge-provider");
+      provBadge.textContent = m.provider_name;
+      const api = m.api_inference || {};
+      provBadge.classList.toggle("live", !!api.active);
       document.getElementById("replay-controls").style.display = m.mode === "local_live" ? "none" : "flex";
+      const apiBtn = document.getElementById("btn-api-toggle");
+      const apiDrawer = document.getElementById("api-drawer");
+      if (apiBtn) {
+        if (!api.supported) {
+          apiBtn.style.display = "none";
+          if (apiDrawer) apiDrawer.style.display = "none";
+        } else {
+          apiBtn.style.display = "inline-flex";
+          const capText = api.calls_limit ? ` ${api.calls_used || 0}/${api.calls_limit}` : (api.active ? ` ${api.calls_used || 0}次` : "");
+          apiBtn.textContent = api.active ? `✨ 魔搭真 Qwen (开${capText})` : "✨ 魔搭真 Qwen (关)";
+          apiBtn.classList.toggle("active", !!api.active);
+          const modelSel = document.getElementById("api-model-select");
+          if (modelSel && Array.isArray(api.allowed_models) && modelSel.options.length === 0) {
+            const opts = [...api.allowed_models];
+            if (api.model && !opts.includes(api.model)) opts.unshift(api.model);
+            modelSel.innerHTML = opts.map((mid) => `<option value="${esc(mid)}">${esc(mid)}</option>`).join("");
+            if (api.model) modelSel.value = api.model;
+          }
+          const scopeSel = document.getElementById("api-scope-select");
+          const drawerOpen = apiDrawer && apiDrawer.style.display !== "none";
+          if (!apiControlsSynced || !drawerOpen) {
+            if (modelSel && api.model && [...modelSel.options].some((o) => o.value === api.model)) {
+              modelSel.value = api.model;
+            }
+            if (scopeSel && api.scope) scopeSel.value = api.scope;
+            apiControlsSynced = true;
+          }
+          const keyInp = document.getElementById("api-key-input");
+          if (keyInp) {
+            keyInp.style.display = api.server_configured ? "none" : "inline-block";
+            keyInp.placeholder = api.using_byok
+              ? "已缓存会话令牌（留空沿用或输入新令牌）"
+              : "魔搭 Access Token（仅存当前会话内存）";
+          }
+          const hint = document.getElementById("api-hint");
+          if (hint) {
+            if (api.last_error) hint.textContent = "⚠️ " + api.last_error;
+            else if (api.server_configured) hint.textContent = "已配置创空间免费密钥 · 仅发送当前演示上下文";
+            else if (api.using_byok) hint.textContent = "已缓存当前会话令牌（刷新或切回仿真即清零）";
+            else hint.textContent = "仅存当前会话内存（刷新清零）· 仅发送当前演示上下文";
+          }
+        }
+      }
 
       ["deep_work", "in_meeting", "idle"].forEach((st) => {
         const b = document.getElementById("foc-" + st);

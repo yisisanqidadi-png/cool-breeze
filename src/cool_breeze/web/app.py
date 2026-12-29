@@ -40,6 +40,8 @@ from cool_breeze.web.controller import (
     DashboardConfig,
     DashboardController,
     DashboardMode,
+    DemoApiScope,
+    DemoProviderBackend,
     InjectPreset,
 )
 
@@ -88,6 +90,13 @@ class FeedbackRequest(BaseModel):
 
 class NaturalLanguageRuleRequest(BaseModel):
     command: str = Field(min_length=1, max_length=400)
+
+
+class ProviderSwitchRequest(BaseModel):
+    backend: DemoProviderBackend = "sim"
+    scope: DemoApiScope = "p0_chat"
+    model: str | None = Field(default=None, max_length=128)
+    api_key: str | None = Field(default=None, max_length=256, repr=False)
 
 
 def _is_valid_session_id(value: str | None) -> bool:
@@ -475,6 +484,24 @@ def create_app(config: DashboardConfig | None = None) -> FastAPI:
         _attach_session_cookie(response, request, sid, is_new=is_new)
         metrics = await ctrl.stop_replay()
         return {"status": "stopped", "metrics": metrics}
+
+    @app.post("/api/provider")
+    async def switch_provider(
+        req: ProviderSwitchRequest, request: Request, response: Response
+    ) -> dict[str, Any]:
+        ctrl, sid, is_new = await sessions.get_or_create(_extract_session_id(request))
+        _attach_session_cookie(response, request, sid, is_new=is_new)
+        try:
+            return await ctrl.configure_demo_provider(
+                backend=req.backend,
+                scope=req.scope,
+                model=req.model,
+                api_key=req.api_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @app.post("/api/chat")
     async def post_chat(

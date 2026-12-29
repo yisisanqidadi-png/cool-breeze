@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -21,6 +22,7 @@ class OpenAICompatConfig:
     api_key: str = field(default="local-no-key", repr=False)
     timeout_sec: float = 60.0
     extra_headers: dict[str, str] = field(default_factory=dict, repr=False)
+    extra_body: dict[str, Any] = field(default_factory=dict)
     stream_include_usage: bool = True
     trust_env: bool | None = None
 
@@ -67,13 +69,18 @@ class _ShieldedCloseStream(httpx.AsyncByteStream):
             raise pending_cancel
 
 
-async def _error_snippet(response: httpx.Response, limit: int = 512) -> str:
+async def _error_snippet(
+    response: httpx.Response, limit: int = 512, *, redact_secret: str | None = None
+) -> str:
     body = bytearray()
     async for block in response.aiter_bytes():
         body.extend(block[: limit - len(body)])
         if len(body) == limit:
             break
-    return body.decode("utf-8", errors="replace").strip()
+    text = body.decode("utf-8", errors="replace").strip()
+    if redact_secret and len(redact_secret) >= 6:
+        text = text.replace(redact_secret, "[REDACTED]")
+    return text
 
 
 class OpenAICompatProvider:
@@ -124,6 +131,10 @@ class OpenAICompatProvider:
         }
         if config.stream_include_usage:
             payload["stream_options"] = {"include_usage": True}
+        if config.extra_body:
+            for key, val in config.extra_body.items():
+                if key not in ("model", "stream", "messages"):
+                    payload[key] = val
         headers = httpx.Headers({"Accept": "text/event-stream"})
         if config.api_key:
             headers["Authorization"] = f"Bearer {config.api_key}"
@@ -148,7 +159,10 @@ class OpenAICompatProvider:
                 # second response.aclose() cannot resume an interrupted close.
                 response.stream = _ShieldedCloseStream(response.stream)
                 if not response.is_success:
-                    raise ProviderHTTPError(response.status_code, await _error_snippet(response))
+                    raise ProviderHTTPError(
+                        response.status_code,
+                        await _error_snippet(response, redact_secret=config.api_key),
+                    )
 
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
@@ -160,7 +174,10 @@ class OpenAICompatProvider:
                         continue
                     event = json.loads(data)
                     if "error" in event and event["error"]:
-                        raise ProviderStreamError(str(event["error"]))
+                        err_text = str(event["error"])
+                        if config.api_key and len(config.api_key) >= 6:
+                            err_text = err_text.replace(config.api_key, "[REDACTED]")
+                        raise ProviderStreamError(err_text)
                     for key, value in (event.get("usage") or {}).items():
                         if key in ("prompt_tokens", "completion_tokens") and value is not None:
                             usage[key] = value

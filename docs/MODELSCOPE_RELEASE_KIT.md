@@ -6,13 +6,17 @@
 
 ## 1. 魔搭创空间（ModelScope Studio）一键部署清单
 
-### 1.1 创空间运行规格建议
-- **SDK 类型**：优先选 **Docker SDK**（直接识别根目录 [Dockerfile](../Dockerfile)）；若选 **Python / FastAPI 空间**，入口为 `app.py`，依赖自动读取 [requirements.txt](../requirements.txt)。
-- **算力规格**：**免费 CPU 实例（0 GPU）即可流畅运行**（默认 `COOL_BREEZE_MODE=demo_replay`，纯 CPU 零显存，启动 `< 5s`，单进程支持多访客 Cookie 会话隔离）。
-- **默认端口**：`7860`（[app.py](../app.py) 已同时兼容 `COOL_BREEZE_PORT` 与通用云平台 `PORT` 环境变量，默认监听 `0.0.0.0:7860`）。
+### 1.1 创空间运行规格建议（已实测跑通）
+- **SDK 类型**：必须选 **Docker SDK**（`README.md` 顶部声明 `deployspec: entry_file: Dockerfile`，根目录自带 [Dockerfile](../Dockerfile)）；注意**不要选 Gradio 模式**，否则魔搭网关会劫持 `/` 并下发 Gradio 壳导致页面停在“加载中”。
+- **算力规格**：**免费 CPU 实例（0 GPU）即可流畅运行**（默认 `COOL_BREEZE_MODE=demo_replay`，纯 CPU 零显存，单进程支持多访客 Cookie + Header 双轨隔离）。
+- **默认端口**：`7860`（[app.py](../app.py) 监听 `0.0.0.0:7860` 并自动启用反代头与 `.ms.show` WebSocket 放行）。
+- **可选魔搭免费 `API-Inference` 真 Qwen 开关（`v0.5.2` 新增）**：
+  - 默认始终使用零费用确定性仿真演示抢占；
+  - 若希望访客一键直连魔搭免费真 `Qwen` 对话，只需在魔搭创空间 **「设置 → 环境变量 / 密钥」** 中配置 `MODELSCOPE_API_KEY`（可选配 `COOL_BREEZE_API_INFERENCE_MODEL=Qwen/Qwen3-8B` 与 `COOL_BREEZE_API_INFERENCE_MAX_CALLS=40`）；
+  - 未配置服务端密钥时，访客亦可在看板点击 `✨ 魔搭真 Qwen` 临时填入自己的魔搭访问令牌（仅存当前会话内存，切回仿真或刷新即清除，绝不落盘、绝不回传）。
 - **安全边界**：公开创空间强制 `allow_local_captures=False`，绝不访问任何本地采集目录，且 `.gitignore` 已确保 `data/captures/` 与 `data/*.db` 永不入库。
 
-### 1.2 创空间自带的在线体验亮点（v0.4.0 已就绪）
+### 1.2 创空间自带的在线体验亮点（v0.5.2 已就绪）
 - **全部 7 大 `BreezeBench-v2` 场景 + 四模态演示集**：下拉菜单直接内置 `S1`–`S5`、**`S6_multimodal_chat_rules`**（回放中自动触发自然语言动态规则并实时刷新规则抽屉）、**`S7_adversarial_hard_cases`** 与 **`multimodal_demo_v1`**。
 - **现场消融开关**：一键切换「流式抢占（B3 vs B2a）」与「L1 语义过滤（B3 vs B2b）」。
 - **交互式 P0 Chat + 自然语言改规则**：支持实时提问（严格接地当前状态）与自然语言增删静音/关注/VIP 规则 + 一键撤销。
@@ -40,7 +44,8 @@ git push modelscope studio-deploy:master
 - [ ] 点击 `GET /api/state` 或查看下拉菜单，确认包含 **`S6_multimodal_chat_rules`**、**`S7_adversarial_hard_cases`** 和 **`multimodal_demo_v1`**；
 - [ ] 启动 `S3_fg_bg_preemption`（`10x`），在运行中发送一条 P0 Chat，确认甘特图出现 `PREEMPTED` 与蓝色 `P0` 切入；
 - [ ] 在 Chat 输入 `静默 #marketing-bot 30分钟`，确认右侧规则抽屉立即新增规则且点击「撤销」生效；
-- [ ] 切换至 `S6_multimodal_chat_rules` 启动回放，确认活动日志中依次出现 `device_telemetry`、`audio_voice`、`camera_vision` 四模态事件与自动规则更新。
+- [ ] 切换至 `S6_multimodal_chat_rules` 启动回放，确认活动日志中依次出现 `device_telemetry`、`audio_voice`、`camera_vision` 四模态事件与自动规则更新；
+- [ ] 点击顶部 `✨ 魔搭真 Qwen` 按钮：确认默认处于零费用仿真（`active=false`），展开抽屉填写魔搭 Access Token（或已配置服务端 `MODELSCOPE_API_KEY` 时一键切换）后发送 P0 提问可正常对话真 Qwen，点击「切回零费用仿真」即刻恢复仿真并清零会话令牌。
 
 ---
 
@@ -52,7 +57,7 @@ git push modelscope studio-deploy:master
 
 ```powershell
 # 示例：将 datasets/breezebench_v2 推送至新建的魔搭数据集仓库
-git clone https://www.modelscope.cn/datasets/<YOUR_MS_USER>/BreezeBench-v2.git ..\breezebench-v2-ms
+git clone https://www.modelscope.cn/datasets/star1794/BreezeBench-v2.git ..\breezebench-v2-ms
 Copy-Item -Path d:\魔搭\cool-breeze\datasets\breezebench_v2\* -Destination ..\breezebench-v2-ms\ -Force
 cd ..\breezebench-v2-ms
 git add -A
@@ -64,14 +69,14 @@ git push origin master
 
 ## 3. GitHub ↔ 魔搭社区 双向互链替换清单
 
-创空间与数据集公开后，只需把以下 4 处占位链接替换为你的真实魔搭 URL，再做一次小 commit 即可完成 AIHT2027 要求的“双平台同步开源与互链”：
+魔搭创空间链接（`https://modelscope.cn/studios/star1794/Coolbrezze`）**已完成 4 处全量互链**；待 `BreezeBench-v2` 数据集页面在魔搭社区公开后，只需把以下 4 处数据集 URL 补入并做一次小 commit，即可完成 AIHT2027 要求的“代码仓库 + 创空间 + 数据集”三端双向互链：
 
-| 文件 | 需填入的链接位置 |
+| 文件 | 互链状态与待补充位置 |
 | :--- | :--- |
-| [README.md](../README.md) | 顶部 `> **GitHub 仓库**` 下方追加 `> **魔搭创空间在线演示**: <STUDIO_URL>` 与 `> **魔搭开源数据集**: <DATASET_URL>` |
-| [docs/PROPOSAL_AIHT2027_5_1.md](PROPOSAL_AIHT2027_5_1.md) | 第 4 行 `**ModelScope Studio / Dataset**: [...]` |
-| [docs/REGISTRATION_KIT.md](REGISTRATION_KIT.md) | 第 1 节「开源与演示链接」中的魔搭创空间与数据集 URL |
-| [datasets/breezebench_v2/README.md](../datasets/breezebench_v2/README.md) | 顶部链接栏补充魔搭创空间 URL（GitHub 链接已预填） |
+| [README.md](../README.md) | 创空间已互链；顶部引用栏补充 `> **魔搭开源数据集**: https://modelscope.cn/datasets/star1794/BreezeBench-v2` |
+| [docs/PROPOSAL_AIHT2027_5_1.md](PROPOSAL_AIHT2027_5_1.md) | 创空间已互链；第 4 行追加 `· **Dataset**: https://modelscope.cn/datasets/star1794/BreezeBench-v2` |
+| [docs/REGISTRATION_KIT.md](REGISTRATION_KIT.md) | 创空间已互链；第 1 节「魔搭数据集」确认最终公开 URL |
+| [datasets/breezebench_v2/README.md](../datasets/breezebench_v2/README.md) | GitHub 与魔搭创空间均已互链，上传后立即可用 |
 
 ---
 

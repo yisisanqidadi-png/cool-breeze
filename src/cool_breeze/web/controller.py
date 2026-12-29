@@ -24,10 +24,13 @@ import re
 import secrets
 import sys
 from collections import deque
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from cool_breeze.adapters import (
@@ -47,6 +50,8 @@ from cool_breeze.core import (
     EventEpisode,
     EventSource,
     FocusState,
+    LLMChunk,
+    LLMRequest,
     LLMResult,
     Priority,
     RawEvent,
@@ -88,8 +93,22 @@ from cool_breeze.llm import (
     OpenAICompatProvider,
     ThrottledSimProvider,
 )
+from cool_breeze.llm.openai_compat import ProviderHTTPError, ProviderStreamError
 
 DashboardMode = Literal["demo_replay", "local_live"]
+DemoProviderBackend = Literal["sim", "modelscope_api"]
+DemoApiScope = Literal["p0_chat", "all"]
+DEFAULT_MODELSCOPE_API_BASE_URL = "https://api-inference.modelscope.cn/v1"
+DEFAULT_MODELSCOPE_API_MODEL = "Qwen/Qwen3-8B"
+DEFAULT_MODELSCOPE_API_MODELS: tuple[str, ...] = (
+    "Qwen/Qwen3-8B",
+    "Qwen/Qwen3-32B",
+    "Qwen/Qwen2.5-7B-Instruct",
+    "Qwen/Qwen2.5-32B-Instruct",
+    "Qwen/Qwen3-4B-Instruct-2507",
+)
+_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{1,119}$")
+_THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?(?:</think>|$)", re.IGNORECASE)
 InjectPreset = Literal[
     "noise_burst",
     "subtle_urgent",
@@ -189,6 +208,14 @@ class DashboardConfig(BaseModel):
     allow_local_captures: bool = False
     allow_non_loopback: bool = False
     trusted_hosts: list[str] = Field(default_factory=list)
+    # Optional ModelScope Studio free API-Inference toggle (`demo_replay` only; off by default)
+    api_inference_base_url: str = DEFAULT_MODELSCOPE_API_BASE_URL
+    api_inference_model: str = DEFAULT_MODELSCOPE_API_MODEL
+    api_inference_api_key: str | None = Field(default=None, repr=False)
+    api_inference_max_calls_per_session: int = Field(default=40, ge=1, le=500)
+    api_inference_allowed_models: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_MODELSCOPE_API_MODELS)
+    )
     # Local live mode settings (ignored in demo_replay for safe public hosting)
     local_base_url: str = "http://127.0.0.1:8080/v1"
     local_model: str = "Qwen3-4B-Instruct-2507-Q4_K_M"
@@ -245,6 +272,159 @@ def _is_path_within(candidate: Path, base: Path) -> bool:
         return False
 
 
+def _validate_api_inference_base_url(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    parsed = urlsplit(cleaned)
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.scheme == "https" and bool(host):
+        return cleaned
+    if parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}:
+        return cleaned
+    raise ValueError("api_inference_base_url must be an HTTPS URL (or loopback HTTP for tests)")
+
+
+class SwitchableDemoProvider:
+    """Zero-restart `demo_replay` provider switching between Sim and ModelScope API-Inference.
+
+    Defaults to zero-cost deterministic `ThrottledSimProvider`. When the visitor enables
+    ModelScope API-Inference, P0 chat (or all requests in `scope="all"`) streams from the
+    live Qwen endpoint while gracefully falling back to `sim` on rate-limit/network errors
+    so interactive Studio preemption demos never crash.
+    """
+
+    def __init__(
+        self,
+        sim_provider: ThrottledSimProvider,
+        *,
+        on_fallback: Callable[[str], None] | None = None,
+    ) -> None:
+        self._sim = sim_provider
+        self._api: OpenAICompatProvider | None = None
+        self._scope: DemoApiScope = "p0_chat"
+        self._model_id: str = DEFAULT_MODELSCOPE_API_MODEL
+        self._max_calls: int | None = None
+        self._calls_used: int = 0
+        self._last_error: str | None = None
+        self._on_fallback = on_fallback
+
+    @property
+    def name(self) -> str:
+        if self._api is None:
+            return self._sim.name
+        scope_tag = "P0真模型" if self._scope == "p0_chat" else "全链路真模型"
+        return f"modelscope:{self._model_id} [{scope_tag}]"
+
+    @property
+    def is_api_active(self) -> bool:
+        return self._api is not None
+
+    @property
+    def calls_used(self) -> int:
+        return self._calls_used
+
+    @property
+    def max_calls(self) -> int | None:
+        return self._max_calls
+
+    @property
+    def last_error(self) -> str | None:
+        return self._last_error
+
+    def rebind_sim(self, sim_provider: ThrottledSimProvider, *, clock: Clock) -> None:
+        self._sim = sim_provider
+        if self._api is not None:
+            self._api._clock = clock
+
+    def set_api_provider(
+        self,
+        api_provider: OpenAICompatProvider | None,
+        *,
+        model_id: str = DEFAULT_MODELSCOPE_API_MODEL,
+        scope: DemoApiScope = "p0_chat",
+        max_calls: int | None = None,
+        reset_counter: bool = False,
+    ) -> OpenAICompatProvider | None:
+        prev = self._api
+        self._api = api_provider
+        self._model_id = model_id
+        self._scope = scope
+        self._max_calls = max_calls
+        self._last_error = None
+        if reset_counter:
+            self._calls_used = 0
+        return prev
+
+    async def aclose_api(self) -> None:
+        prev = self._api
+        self._api = None
+        if prev is not None:
+            with contextlib.suppress(Exception):
+                await prev.aclose()
+
+    def _notify_fallback(self, reason: str) -> None:
+        self._last_error = reason
+        if self._on_fallback is not None:
+            with contextlib.suppress(Exception):
+                self._on_fallback(reason)
+
+    async def stream_generate(self, request: LLMRequest) -> AsyncIterator[LLMChunk]:
+        api = self._api
+        should_use_api = api is not None and (
+            self._scope == "all" or request.priority == Priority.P0_FOREGROUND
+        )
+        if not should_use_api or api is None:
+            async for chunk in self._sim.stream_generate(request):
+                yield chunk
+            return
+
+        if self._max_calls is not None and self._calls_used >= self._max_calls:
+            self._notify_fallback(
+                f"本会话免费真模型体验额度（{self._max_calls}次）已达上限，已自动切回仿真"
+            )
+            async for chunk in self._sim.stream_generate(request):
+                yield chunk
+            return
+
+        self._calls_used += 1
+        emitted_any = False
+        try:
+            async for chunk in api.stream_generate(request):
+                emitted_any = True
+                yield chunk
+            self._last_error = None
+            return
+        except (asyncio.CancelledError, GeneratorExit):
+            raise
+        except (
+            httpx.HTTPError,
+            ProviderHTTPError,
+            ProviderStreamError,
+            OSError,
+            TimeoutError,
+            ValueError,
+        ) as exc:
+            if emitted_any:
+                raise
+            if isinstance(exc, ProviderHTTPError):
+                reason = f"HTTP {exc.status_code}"
+            else:
+                reason = type(exc).__name__
+            self._notify_fallback(f"魔搭 API-Inference 暂不可用 ({reason})，已自动降级为仿真作答")
+            first_delta = True
+            async for chunk in self._sim.stream_generate(request):
+                if (
+                    first_delta
+                    and request.priority == Priority.P0_FOREGROUND
+                    and chunk.delta
+                    and not chunk.is_final
+                ):
+                    first_delta = False
+                    prefix = f"[魔搭 API-Inference 暂不可用 ({reason})，已自动降级仿真] "
+                    yield chunk.model_copy(update={"delta": prefix + chunk.delta})
+                else:
+                    yield chunk
+
+
 class DashboardController:
     """Async controller orchestrating `CoolBreezeRuntime` and live WebSocket telemetry."""
 
@@ -257,6 +437,11 @@ class DashboardController:
         self._runtime: CoolBreezeRuntime | None = None
         self._clock: Clock | None = None
         self._provider: LLMProvider | None = None
+        self._demo_switch_provider: SwitchableDemoProvider | None = None
+        self._demo_api_backend: DemoProviderBackend = "sim"
+        self._demo_api_scope: DemoApiScope = "p0_chat"
+        self._demo_api_model: str = self._config.api_inference_model
+        self._demo_api_byok_key: str | None = None
         self._adapter_manager: AdapterManager | None = None
         self._recorder: TraceRecorder | None = None
         self._replay_task: asyncio.Task[None] | None = None
@@ -885,7 +1070,13 @@ class DashboardController:
             "focus_state": self._focus_state.value,
             "enable_preemption": self._enable_preemption,
             "enable_l1": self._enable_l1,
-            "provider_name": self._provider.name if self._provider is not None else "uninitialized",
+            "provider_name": (
+                self._demo_switch_provider.name
+                if self._demo_switch_provider is not None
+                and self._demo_switch_provider.is_api_active
+                else (self._provider.name if self._provider is not None else "uninitialized")
+            ),
+            "api_inference": self._api_inference_status(),
             "replay": {
                 "running": self._replay_running,
                 "scenario_id": self._replay_scenario_id,
@@ -1072,6 +1263,137 @@ class DashboardController:
         self._provider = None
         self._clock = None
 
+    def _api_inference_status(self) -> dict[str, Any]:
+        """Public status of the optional ModelScope API-Inference toggle (never exposes secrets)."""
+        server_configured = bool((self._config.api_inference_api_key or "").strip())
+        using_byok = bool(self._demo_api_byok_key)
+        sw = self._demo_switch_provider
+        active = bool(sw is not None and sw.is_api_active)
+        allowed_models = list(self._config.api_inference_allowed_models)
+        if self._demo_api_model and self._demo_api_model not in allowed_models:
+            allowed_models.insert(0, self._demo_api_model)
+        return {
+            "supported": self._config.mode == "demo_replay",
+            "server_configured": server_configured,
+            "using_byok": using_byok,
+            "active": active,
+            "backend": "modelscope_api" if active else "sim",
+            "scope": self._demo_api_scope,
+            "model": self._demo_api_model,
+            "allowed_models": allowed_models,
+            "calls_used": sw.calls_used if sw is not None else 0,
+            "calls_limit": sw.max_calls if sw is not None else None,
+            "last_error": sw.last_error if sw is not None else None,
+        }
+
+    def _build_demo_api_provider(
+        self,
+        *,
+        clock: Clock,
+        model_id: str,
+        api_key: str,
+    ) -> OpenAICompatProvider:
+        base_url = _validate_api_inference_base_url(self._config.api_inference_base_url)
+        extra_body: dict[str, Any] = {}
+        # Disable Qwen3 reasoning trace by default for crisp low-latency chat & JSON output
+        if "qwen3" in model_id.lower() and "thinking" not in model_id.lower():
+            extra_body["enable_thinking"] = False
+        return OpenAICompatProvider(
+            OpenAICompatConfig(
+                base_url=base_url,
+                model=model_id,
+                api_key=api_key,
+                timeout_sec=45.0,
+                extra_body=extra_body,
+                stream_include_usage=True,
+                trust_env=None,
+            ),
+            clock=clock,
+        )
+
+    def _on_demo_api_fallback(self, reason: str) -> None:
+        self._push_activity("warn", "⚠️ 魔搭 API-Inference 自动回退", reason)
+        self._metrics_dirty = True
+
+    async def configure_demo_provider(
+        self,
+        *,
+        backend: DemoProviderBackend,
+        scope: DemoApiScope = "p0_chat",
+        model: str | None = None,
+        api_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Toggle `demo_replay` between zero-cost Sim and ModelScope API-Inference live."""
+        async with self._lifecycle_lock:
+            if self._config.mode != "demo_replay":
+                raise ValueError(
+                    "ModelScope API-Inference toggle is only available in demo_replay mode"
+                )
+            if not self._started or self._clock is None or self._demo_switch_provider is None:
+                raise RuntimeError("Demo controller is not active")
+
+            if backend == "sim":
+                prev = self._demo_switch_provider.set_api_provider(None)
+                if prev is not None:
+                    with contextlib.suppress(Exception):
+                        await prev.aclose()
+                self._demo_api_backend = "sim"
+                self._demo_api_byok_key = None
+                self._push_activity(
+                    "system",
+                    "⚡ 已切回零费用确定性仿真模式",
+                    f"Provider: {self._replay_cfg.provider_name}",
+                )
+                metrics = self._build_metrics_snapshot()
+                self._broadcast("metrics", metrics)
+                return {"status": "ok", "metrics": metrics}
+
+            chosen_model = (model or self._demo_api_model or DEFAULT_MODELSCOPE_API_MODEL).strip()
+            if not _SAFE_MODEL_ID_RE.match(chosen_model):
+                raise ValueError(f"Invalid model identifier: {chosen_model!r}")
+
+            cleaned_byok = (api_key or "").strip()
+            server_key = (self._config.api_inference_api_key or "").strip()
+            effective_key = cleaned_byok or self._demo_api_byok_key or server_key
+            if not effective_key:
+                raise ValueError(
+                    "未检测到服务端 MODELSCOPE_API_KEY，请输入你自己的魔搭访问令牌（仅存当前会话内存）"
+                )
+
+            if cleaned_byok:
+                self._demo_api_byok_key = cleaned_byok
+            using_byok = bool(self._demo_api_byok_key)
+
+            api_provider = self._build_demo_api_provider(
+                clock=self._clock,
+                model_id=chosen_model,
+                api_key=effective_key,
+            )
+            max_calls = None if using_byok else self._config.api_inference_max_calls_per_session
+            prev = self._demo_switch_provider.set_api_provider(
+                api_provider,
+                model_id=chosen_model,
+                scope=scope,
+                max_calls=max_calls,
+                reset_counter=False,
+            )
+            if prev is not None:
+                with contextlib.suppress(Exception):
+                    await prev.aclose()
+
+            self._demo_api_backend = "modelscope_api"
+            self._demo_api_scope = scope
+            self._demo_api_model = chosen_model
+            scope_desc = "仅 P0 对话（回放保持零费用稳抢占）" if scope == "p0_chat" else "P0 + L2 全链路"
+            self._push_activity(
+                "system",
+                f"✨ 已开启魔搭 API-Inference 真模型 ({chosen_model})",
+                f"作用范围: {scope_desc} · 凭据来源: {'访客会话令牌' if using_byok else '创空间密钥'}",
+            )
+            metrics = self._build_metrics_snapshot()
+            self._broadcast("metrics", metrics)
+            return {"status": "ok", "metrics": metrics}
+
     async def start(self) -> None:
         """Start the dashboard controller according to `config.mode`."""
         async with self._lifecycle_lock:
@@ -1214,7 +1536,7 @@ class DashboardController:
                     clock = ScaledClock(start_ms=0, speedup=self._replay_speedup)
                     self._clock = clock
                     self._session_epoch_ms = 0
-                    provider = ThrottledSimProvider(
+                    sim_provider = ThrottledSimProvider(
                         clock=clock,
                         name=self._replay_cfg.provider_name,
                         ttft_ms=self._replay_cfg.ttft_ms,
@@ -1222,10 +1544,17 @@ class DashboardController:
                         decode_tokens_per_sec=self._replay_cfg.decode_tokens_per_sec,
                         default_output_tokens=self._replay_cfg.bg_output_tokens,
                     )
-                    self._provider = provider
+                    self._provider = sim_provider
+                    if self._demo_switch_provider is None:
+                        self._demo_switch_provider = SwitchableDemoProvider(
+                            sim_provider,
+                            on_fallback=self._on_demo_api_fallback,
+                        )
+                    else:
+                        self._demo_switch_provider.rebind_sim(sim_provider, clock=clock)
                     self._runtime = await self._build_and_start_runtime(
                         clock=clock,
-                        provider=provider,
+                        provider=self._demo_switch_provider,
                         enable_preemption=self._enable_preemption,
                         enable_l1=self._enable_l1,
                         memory_db_path=":memory:",
@@ -1242,6 +1571,10 @@ class DashboardController:
             except Exception:
                 self._started = False
                 await self._stop_runtime_unlocked()
+                if self._demo_switch_provider is not None:
+                    await self._demo_switch_provider.aclose_api()
+                    self._demo_switch_provider = None
+                self._demo_api_byok_key = None
                 raise
 
     async def stop(self) -> None:
@@ -1255,6 +1588,10 @@ class DashboardController:
                 with contextlib.suppress(asyncio.CancelledError):
                     await metrics_task
             await self._stop_runtime_unlocked()
+            if self._demo_switch_provider is not None:
+                await self._demo_switch_provider.aclose_api()
+                self._demo_switch_provider = None
+            self._demo_api_byok_key = None
 
     async def start_replay(
         self,
@@ -1296,7 +1633,7 @@ class DashboardController:
             clock = ScaledClock(start_ms=0, speedup=eff_speedup)
             self._clock = clock
             self._session_epoch_ms = 0
-            provider = ThrottledSimProvider(
+            sim_provider = ThrottledSimProvider(
                 clock=clock,
                 name=self._replay_cfg.provider_name,
                 ttft_ms=self._replay_cfg.ttft_ms,
@@ -1304,10 +1641,17 @@ class DashboardController:
                 decode_tokens_per_sec=self._replay_cfg.decode_tokens_per_sec,
                 default_output_tokens=self._replay_cfg.bg_output_tokens,
             )
-            self._provider = provider
+            self._provider = sim_provider
+            if self._demo_switch_provider is None:
+                self._demo_switch_provider = SwitchableDemoProvider(
+                    sim_provider,
+                    on_fallback=self._on_demo_api_fallback,
+                )
+            else:
+                self._demo_switch_provider.rebind_sim(sim_provider, clock=clock)
             self._runtime = await self._build_and_start_runtime(
                 clock=clock,
-                provider=provider,
+                provider=self._demo_switch_provider,
                 enable_preemption=eff_preempt,
                 enable_l1=eff_l1,
                 memory_db_path=":memory:",
@@ -1684,10 +2028,14 @@ class DashboardController:
             },
         )
 
-        # Track 2: Parse optional `[RULE_ACTIONS]...[/RULE_ACTIONS]` emitted by Qwen3-4B in local_live.
-        # Defense against indirect prompt injection: only execute when the user query itself
-        # shows customization intent, and never auto-apply `force_mute=True` or `clear_rules`.
-        visible_reply, raw_llm_actions = extract_llm_rule_actions(res.content)
+        # Track 2: Parse optional `[RULE_ACTIONS]...[/RULE_ACTIONS]` emitted by Qwen3-4B in local_live
+        # or ModelScope API-Inference Qwen in demo_replay. Strip any `<think>...</think>` block first.
+        raw_reply_no_think = (
+            _THINK_BLOCK_RE.sub("", res.content).strip()
+            if "<think>" in res.content.lower()
+            else res.content
+        )
+        visible_reply, raw_llm_actions = extract_llm_rule_actions(raw_reply_no_think)
         if not parsed_actions and raw_llm_actions and _USER_RULE_INTENT_RE.search(cleaned):
             safe_llm_actions = [
                 act
